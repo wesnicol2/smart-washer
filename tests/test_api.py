@@ -36,6 +36,9 @@ def test_fixture_explorer_preserves_raw_and_uncertainty(client):
     listing = client.get("/api/devices").json()
     assert listing["source"] == "mock"
     selected = listing["devices"][0]["deviceId"]
+    assert (
+        client.put("/api/washer", headers=ACTION, json={"device_id": selected}).status_code == 200
+    )
     snap = client.get(f"/api/devices/{selected}").json()
     assert snap["capabilities"]["verifiedWritable"] == 0
     assert snap["raw"]["services"][2]["state"]["unmapped"][:3] == [0, False, None]
@@ -45,6 +48,10 @@ def test_fixture_explorer_preserves_raw_and_uncertainty(client):
 
 
 def test_explicit_recording_and_export(client):
+    assert (
+        client.put("/api/washer", headers=ACTION, json={"device_id": "demo-washer"}).status_code
+        == 200
+    )
     start = client.post("/api/recordings", json={"device_id": "demo-washer"}, headers=ACTION)
     assert start.status_code == 201
     sid = start.json()["id"]

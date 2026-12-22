@@ -56,7 +56,12 @@ and production mounts separate.
    Enter credentials locally, never in an issue or source control.
 4. Open the same HTTPS origin, log into Smart Washer as `washer` with your
    application password, open **Diagnostics**, click **Authorize SmartHQ**, and sign in on GE's
-   own page. Discover and explicitly choose your actual washer.
+   own page. Discover and explicitly choose your actual household washer. Every browser
+   uses that server-persisted selection and authorization; your household
+   does not need to sign in to SmartHQ individually. Live app access still
+   requires the shared application login. Changing the washer or disconnecting
+   in Diagnostics affects everyone. Test and Production each have separate
+   configuration and authorization.
 5. If authorization fails, verify the callback and developer API access.
    Disconnect removes local authorization, not GE's cloud token grant.
    Reauthorization may reuse the browser's SmartHQ login.
@@ -101,10 +106,12 @@ Exercise a real Test session before promotion to production.
 
 - `GET /health` — liveness, no upstream calls.
 - `GET /api/status`, `/api/devices`, `/api/devices/{id}`, `/api/devices/{id}/export` — connection, discovery and snapshot reads.
+- `PUT /api/washer` — explicitly select the shared household washer returned by discovery; status reports the saved choice. Reads/recordings reject any other ID.
 - `/api/auth/*` and `/auth/callback` — OAuth authorization/disconnect.
 - `/api/recordings` — list/start, details, stop, export and delete at session routes.
 - `smart_washer/api.py` — FastAPI entrypoint and application security.
 - `smart_washer/providers.py` — mock and official read-only SmartHQ adapters.
+- `smart_washer/household.py` — persistent, provider-scoped household washer selection.
 - `smart_washer/recordings.py` — bounded SQLite discovery sessions.
 - `smart_washer/web/` — bundled responsive dashboard, browser-local draft cycles, history, and capability explorer.
 - `tests/`, `scripts/` — tests and repo-owned verification commands.

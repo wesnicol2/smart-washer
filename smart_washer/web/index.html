@@ -65,7 +65,7 @@
       <section class="card">
         <h3>Discovery recordings</h3>
         <p id="poll-info">Periodic snapshots only; no background archive.</p>
-        <p id="record-device" class="subtle">Select your washer in Diagnostics.</p>
+        <p id="record-device" class="subtle">Set up the household washer in Diagnostics.</p>
         <div class="actions"><button id="start-record" disabled>Start recording</button><button id="history-diagnostics" class="secondary">Select washer</button></div>
         <div id="record-list"></div>
       </section>
@@ -79,8 +79,9 @@
       <section class="card connection">
         <div class="section-top"><div><h3>Connection</h3><p id="connection">Checking connection…</p></div><span class="pill">Read only</span></div>
         <div class="actions"><button id="authorize" hidden>Authorize SmartHQ</button><button id="disconnect" hidden class="secondary">Disconnect</button><button id="devices" class="secondary">Discover devices</button></div>
-        <label for="device">Appliance</label>
-        <div class="actions"><select id="device"><option value="">Select a device</option></select><button id="refresh" disabled>Refresh snapshot</button></div>
+        <label for="device">Household washer</label>
+        <p>Choose once for everyone using this app.</p>
+        <div class="actions"><select id="device"><option value="">Select household washer</option></select><button id="refresh" disabled>Refresh snapshot</button></div>
       </section>
       <section id="explorer">
         <div id="snapshot-summary" class="stats">

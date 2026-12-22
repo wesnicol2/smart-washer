@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from smart_washer.household import HouseholdWasher, washer_candidate
 from smart_washer.providers import (
     MockProvider,
     Provider,
@@ -78,6 +79,7 @@ def create_app(
                 redirect,
             )
     recorder = Recorder(data, provider, interval)
+    household = HouseholdWasher(data, provider)
     states: dict[str, float] = {}
     state_lock = threading.Lock()
 
@@ -170,6 +172,7 @@ def create_app(
             "captureMethod": "polling",
             "pollSeconds": interval,
             "targetModel": "GFW510SCN2WW",
+            "washer": household.get(),
         }
 
     @app.post("/api/auth/begin")
@@ -209,12 +212,14 @@ def create_app(
         ok = False
         if isinstance(provider, SmartHQProvider) and expiry > time.monotonic():
             code = request.query_params.get("code")
-            if code and not recorder.active and not request.query_params.get("error"):
-                try:
-                    provider.authorize(code)
-                    ok = True
-                except ProviderError:
-                    pass
+            if code and not request.query_params.get("error"):
+                with recorder.lock:
+                    if not recorder.active:
+                        try:
+                            provider.authorize(code)
+                            ok = True
+                        except ProviderError:
+                            pass
         response = RedirectResponse("/?auth=" + ("success" if ok else "failed"), status_code=303)
         response.delete_cookie(
             "washer_oauth_state", path="/auth/callback", secure=True, httponly=True, samesite="lax"
@@ -225,25 +230,56 @@ def create_app(
     def disconnect():
         if not isinstance(provider, SmartHQProvider):
             raise HTTPException(409, "Live mode only.")
-        if recorder.active:
-            raise HTTPException(409, "Stop discovery before disconnecting.")
-        with state_lock:
-            states.clear()
-        provider.disconnect()
+        with recorder.lock:
+            if recorder.active:
+                raise HTTPException(409, "Stop discovery before disconnecting.")
+            with state_lock:
+                states.clear()
+            provider.disconnect()
+            household.clear()
         return {"connected": False}
 
     @app.get("/api/devices")
     def devices():
-        return {"source": provider.source, "devices": provider.devices()}
+        return {
+            "source": provider.source,
+            "devices": [device for device in provider.devices() if washer_candidate(device)],
+            "washer": household.get(),
+        }
+
+    @app.put("/api/washer")
+    def select_washer(selection: DeviceSelection):
+        # The shared selection is intentional and must belong to the active
+        # SmartHQ account. Never replace it automatically with another device.
+        with recorder.lock:
+            current = household.get()
+            if recorder.active and (not current or current["deviceId"] != selection.device_id):
+                raise HTTPException(409, "Stop discovery before changing the household washer.")
+            candidates = provider.devices()
+            for candidate in candidates:
+                if candidate.get("deviceId") == selection.device_id and washer_candidate(candidate):
+                    return {"washer": household.select(candidate)}
+            raise HTTPException(404, "Washer not found in the connected account.")
+
+    def require_selected(device_id: str):
+        selected = household.get()
+        if not selected or selected["deviceId"] != device_id:
+            raise HTTPException(
+                409, "Household washer changed or is not configured. Refresh the app."
+            )
 
     @app.get("/api/devices/{device_id}")
     def device(device_id: str):
-        value = snapshot(provider, device_id)
+        with recorder.lock:
+            require_selected(device_id)
+            value = snapshot(provider, device_id)
         return {**value, "capabilities": capability_summary(value["raw"])}
 
     @app.get("/api/devices/{device_id}/export")
     def device_export(device_id: str):
-        value = snapshot(provider, device_id)
+        with recorder.lock:
+            require_selected(device_id)
+            value = snapshot(provider, device_id)
         return JSONResponse(
             redact(value, export=True),
             headers={"Content-Disposition": 'attachment; filename="washer-snapshot.json"'},
@@ -255,7 +291,9 @@ def create_app(
 
     @app.post("/api/recordings", status_code=201)
     def start_recording(selection: DeviceSelection):
-        return {"id": recorder.start(selection.device_id), "status": "recording"}
+        with recorder.lock:
+            require_selected(selection.device_id)
+            return {"id": recorder.start(selection.device_id), "status": "recording"}
 
     @app.get("/api/recordings/{session_id}")
     def recording(session_id: str):

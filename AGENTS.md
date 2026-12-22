@@ -129,6 +129,16 @@ must precede claims about specific settings or ability to remote start.
   reauthorization (no repeated rotation). Basic app authentication in live
   mode, private HTTPS, no CORS, mutation header, no request URL access log.
   Data mounts and reverse proxy logs must be protected. Disconnect is local.
+- One shared household connection and explicitly selected washer per provider
+  and per deployment. Selection is persisted in a private SQLite database in
+  the data mount, independent of browser state. Status returns that selection;
+  all snapshot/recording operations reject IDs that differ from it. Selection
+  requires a known washer in the authorized account and cannot switch to
+  another device during a recording. Reauthorization does not silently select
+  a different device; local disconnect clears the shared selection. All holders
+  of the existing app password have the same privileges, so share it only with
+  trusted household users. No per-person SmartHQ accounts; draft cycle
+  preferences remain browser-local until preset persistence is implemented.
 - Explicit polling sessions only, one at a time. Initial/poll/final snapshots
   and safe errors in SQLite WAL, no dashboard archival. Record received time
   and preserve source timestamps. Limited duration/observation count/retained
