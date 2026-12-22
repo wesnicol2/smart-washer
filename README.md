@@ -22,12 +22,18 @@ and production mounts separate.
 
 ### First launch: mock
 
-- Discover devices, select the example washer, then inspect and filter every
+- **Home** is a full-screen cycle dashboard with a persistent bottom navigation
+  dock and example tiles for Wes' lights,
+  Wes' darks and Towels. Tap a card's name/settings or **Cycles** to edit
+  its draft, and **Create cycle** to add another. Drafts are browser-local
+  preferences, not verified appliance presets; Start is disabled until real
+  capabilities and commands are understood.
+- In **Diagnostics**, discover devices, select the example washer, then inspect and filter every
   field in its synthetic snapshot: metadata, service state, config, command
   advertisements, unknown values and timestamps. No fixture represents a
   confirmed capability of your real washer.
 - Refresh or export a new redacted snapshot at any time; idle reads are not archived.
-- In **Discovery recordings**, start an explicit session, manipulate the
+- In **History**, start an explicit discovery session, manipulate the
   physical washer only in live mode, inspect observation history and stop.
   While active the backend polls independently of the browser, retaining
   initial, periodic and final snapshots (or errors), and permits JSON export
@@ -49,7 +55,7 @@ and production mounts separate.
 3. Set the following environment variables in the Test container and recreate it.
    Enter credentials locally, never in an issue or source control.
 4. Open the same HTTPS origin, log into Smart Washer as `washer` with your
-   application password, click **Authorize SmartHQ**, and sign in on GE's
+   application password, open **Diagnostics**, click **Authorize SmartHQ**, and sign in on GE's
    own page. Discover and explicitly choose your actual washer.
 5. If authorization fails, verify the callback and developer API access.
    Disconnect removes local authorization, not GE's cloud token grant.
@@ -100,7 +106,7 @@ Exercise a real Test session before promotion to production.
 - `smart_washer/api.py` — FastAPI entrypoint and application security.
 - `smart_washer/providers.py` — mock and official read-only SmartHQ adapters.
 - `smart_washer/recordings.py` — bounded SQLite discovery sessions.
-- `smart_washer/web/` — bundled responsive capability explorer.
+- `smart_washer/web/` — bundled responsive dashboard, browser-local draft cycles, history, and capability explorer.
 - `tests/`, `scripts/` — tests and repo-owned verification commands.
 - `data/` — persistent private state, git-ignored.
 

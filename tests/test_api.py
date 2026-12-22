@@ -144,3 +144,30 @@ def test_oauth_state_bound_and_single_use(tmp_path):
         assert "access_token" not in client.get("/api/status").text
         assert client.post("/api/auth/disconnect", headers=ACTION).status_code == 200
         assert not provider.path.exists()
+
+
+def test_home_defaults_to_simple_dashboard_with_advanced_views_hidden(client):
+    from html.parser import HTMLParser
+
+    class Layout(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.elements = {}
+            self.nav = {}
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if "id" in attrs:
+                self.elements[attrs["id"]] = attrs
+            if tag == "button" and "data-view" in attrs:
+                self.nav[attrs["data-view"]] = attrs
+
+    layout = Layout()
+    layout.feed(client.get("/").text)
+    assert "hidden" not in layout.elements["home-view"]
+    for view in ("cycles-view", "recordings", "diagnostics-view"):
+        assert "hidden" in layout.elements[view]
+    assert set(layout.nav) == {"home", "cycles", "history", "diagnostics"}
+    assert layout.nav["home"]["aria-current"] == "page"
+    assert "home-cards" in layout.elements
+    assert "disabled" in layout.elements["start-record"]
