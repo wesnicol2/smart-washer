@@ -1,13 +1,13 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const state = {status:null, snapshot:null, sessions:[], device:"", session:""};
+const state = {status:null, snapshot:null, sessions:[], device:"", session:"", view:null, devicesLoaded:false};
 function node(tag, text, cls) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
   if (cls) el.className = cls;
   return el;
 }
-function notice(text, error=false) { $("notice").textContent=text; $("notice").className=error?"error":""; }
+function notice(text, error=false) { $("notice").textContent=text; $("notice").className=error?"error":""; $("notice").hidden=!text; }
 async function api(path, method="GET", body) {
   const options={method, headers:{"X-Washer-Action":"1"}, cache:"no-store"};
   if(body!==undefined){options.headers["Content-Type"]="application/json"; options.body=JSON.stringify(body);}
@@ -59,14 +59,15 @@ function renderSnapshot(){
 }
 async function getStatus(){
   state.status=await api("/api/status");const s=state.status;
-  $("source").textContent=s.source==="mock"?"MOCK · synthetic":"LIVE · SmartHQ";
+  $("source").textContent=s.source==="mock"?"Mock mode":state.device?"Read only":s.connected.connected?"Select washer":"Not connected";
+  $("washer-model").textContent=s.targetModel || "GFW510SCN2WW";
   $("connection").textContent=s.connected.message;
   $("authorize").hidden=s.source==="mock"||!s.connected.configured;
   $("disconnect").hidden=s.source==="mock"||!s.connected.connected;
   $("poll-info").textContent="Snapshots every "+s.pollSeconds+" seconds while recording, plus initial and final reads. Event streaming not implemented.";
 }
 async function discover(){
-  const data=await api("/api/devices"); const select=$("device"); select.replaceChildren(node("option","Select a device"));select.firstChild.value="";
+  const data=await api("/api/devices"); state.devicesLoaded=true; const select=$("device"); select.replaceChildren(node("option","Select a device"));select.firstChild.value="";
   const entries=data.devices.filter(d=>typeof d.deviceId==="string");
   for(const d of entries){
     const option=node("option",[d.deviceName||d.nickname||d.deviceType||"Device",d.modelNumber||d.model].filter(Boolean).join(" · "));
@@ -74,7 +75,7 @@ async function discover(){
   }
   if(entries.some(d=>d.deviceId===state.device))select.value=state.device;
   else {state.device="";state.snapshot=null;clearSnapshot();}
-  $("refresh").disabled=!state.device; $("start-record").disabled=!state.device||state.sessions.some(x=>x.status==="recording");
+  updateSelection();
   notice(entries.length+" device(s) returned. Select your washer.");
 }
 function clearSnapshot(){ $("fields").replaceChildren(); $("raw").textContent="No snapshot loaded."; $("freshness").textContent="Select an appliance to see all available data."; $("field-count").textContent="—"; $("service-count").textContent="—"; $("snapshot-export").disabled=true; }
@@ -82,11 +83,37 @@ async function refresh(){
   const id=state.device;if(!id)return;const result=await api(devicePath());
   if(state.device!==id)return;state.snapshot=result;renderSnapshot();notice("Snapshot refreshed. No archive created.");
 }
-function tab(recordings){$("explorer").hidden=recordings;$("recordings").hidden=!recordings;$("explorer-tab").setAttribute("aria-pressed",String(!recordings));$("recordings-tab").setAttribute("aria-pressed",String(recordings));if(recordings)run(loadRecords);}
+function updateSelection(){
+  $("refresh").disabled=!state.device;
+  $("start-record").disabled=!state.device||state.sessions.some(x=>x.status==="recording");
+  $("record-device").textContent=state.device?"Selected: "+$("device").selectedOptions[0]?.textContent:"Select your washer in Diagnostics.";
+  $("history-diagnostics").hidden=Boolean(state.device);
+  if(state.status && state.status.source!=="mock")$("source").textContent=state.device?"Read only":state.status.connected.connected?"Select washer":"Not connected";
+}
+const views={home:"home-view",cycles:"cycles-view",history:"recordings",diagnostics:"diagnostics-view"};
+function routeFromLocation(){const name=location.hash.slice(1);return Object.hasOwn(views,name)?name:"home";}
+function showView(name){
+  if(!Object.hasOwn(views,name)||state.view===name)return;
+  state.view=name;notice("");
+  for(const [key,id] of Object.entries(views))$(id).hidden=key!==name;
+  for(const b of document.querySelectorAll("[data-view]")){
+    if(b.dataset.view===name)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+  }
+  if(name==="history")run(loadRecords);
+  if(name==="diagnostics"&&state.status?.connected.connected&&!state.devicesLoaded)run(discover);
+}
+function navigate(name){
+  if(state.view!==name)history.pushState(null,"",name==="home"?"/":"/#"+name);
+  showView(name);
+}
+for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>navigate(b.dataset.view);
+window.addEventListener("popstate",()=>showView(routeFromLocation()));
+window.addEventListener("hashchange",()=>showView(routeFromLocation()));
+$("history-diagnostics").onclick=()=>navigate("diagnostics");
 function action(label,fn){const b=node("button",label,"secondary");b.addEventListener("click",()=>run(fn));return b;}
 async function loadRecords(){
   const result=await api("/api/recordings");state.sessions=result.recordings;const list=$("record-list");list.replaceChildren();
-  $("start-record").disabled=!state.device||state.sessions.some(x=>x.status==="recording");
+  updateSelection();
   if(!state.sessions.length)list.append(node("p","No recordings yet."));
   for(const s of state.sessions){
     const article=node("article");article.append(node("div",s.status.replaceAll("_"," ")+" · "+s.source,"record-title"),node("p",new Date(s.started_at).toLocaleString()+" · "+s.sample_count+" snapshots / "+s.error_count+" gaps"));
@@ -99,7 +126,7 @@ async function loadRecords(){
 }
 async function loadDetails(){
   if(!state.session)return;const id=state.session;const s=await api(recordingPath(id));if(state.session!==id)return;
-  $("detail-card").hidden=false;$("record-meta").textContent=s.source+" · "+s.status+" · "+s.captureMethod;
+  $("detail-card").hidden=false;$("record-meta").textContent=s.source+" · "+s.status+" · "+s.captureMethod;state.detailStatus=s.status;
   const parent=$("record-detail");parent.replaceChildren();
   let prev=null;
   for(const sample of s.samples){
@@ -110,15 +137,117 @@ async function loadDetails(){
   }
 }
 $("devices").onclick=()=>run(discover);
-$("device").onchange=()=>{state.device=$("device").value;state.snapshot=null;clearSnapshot();$("refresh").disabled=!state.device;$("start-record").disabled=!state.device||state.sessions.some(x=>x.status==="recording");if(state.device)run(refresh);};
+$("device").onchange=()=>{state.device=$("device").value;state.snapshot=null;clearSnapshot();updateSelection();if(state.device)run(refresh);};
 $("refresh").onclick=()=>run(refresh);
 $("authorize").onclick=()=>run(async()=>{const d=await api("/api/auth/begin","POST");location.assign(d.url);});
-$("disconnect").onclick=()=>run(async()=>{await api("/api/auth/disconnect","POST");state.device="";state.snapshot=null;clearSnapshot();$("device").replaceChildren(node("option","Select a device"));$("refresh").disabled=true;$("start-record").disabled=true;await getStatus();notice("Disconnected locally.");});
+$("disconnect").onclick=()=>run(async()=>{await api("/api/auth/disconnect","POST");state.device="";state.snapshot=null;state.devicesLoaded=false;clearSnapshot();$("device").replaceChildren(node("option","Select a device"));$("device").firstChild.value="";await getStatus();updateSelection();notice("Disconnected locally.");});
 $("snapshot-export").onclick=()=>location.assign(devicePath()+"/export");
 $("filter").oninput=renderSnapshot;
-$("explorer-tab").onclick=()=>tab(false);$("recordings-tab").onclick=()=>tab(true);
+
 $("reload-records").onclick=()=>run(loadRecords);
 $("start-record").onclick=()=>run(async()=>{if(!state.device)return;$("start-record").disabled=true;try{const d=await api("/api/recordings","POST",{device_id:state.device});state.session=d.id;await loadRecords();await loadDetails();notice("Discovery recording started.");}finally{await loadRecords();}});
 $("record-export").onclick=()=>{if(state.session)location.assign(recordingPath(state.session)+"/export");};
-document.addEventListener("DOMContentLoaded",()=>run(async()=>{await getStatus();await loadRecords();const auth=new URLSearchParams(location.search).get("auth");if(auth){history.replaceState(null,"","/");notice(auth==="success"?"Authorization stored.":"Authorization failed; check callback configuration and try again.",auth!=="success");}if(state.status.connected.connected)await discover();}));
-setInterval(()=>{if(!$("recordings").hidden)run(async()=>{await loadRecords();if(state.session&&state.sessions.some(s=>s.id===state.session&&s.status==="recording"))await loadDetails();});},5000);
+// Draft cycle preferences are deliberately browser-local. No command or provider
+// API receives these values; the sample settings are not capability claims.
+const DRAFT_KEY="smart-washer.draft-cycles.v1";
+const EXAMPLES=[
+  {id:"lights",name:"Wes' lights",mode:"Normal",temperature:"Warm",spin:"Medium",options:"Extra rinse",theme:"light",icon:"shirt"},
+  {id:"darks",name:"Wes' darks",mode:"Normal",temperature:"Cold",spin:"Medium",options:"Extra rinse",theme:"dark",icon:"shirt"},
+  {id:"towels",name:"Towels",mode:"Heavy duty",temperature:"",spin:"",options:"",theme:"neutral",icon:"towels"},
+];
+function readDrafts(){
+  try{
+    const raw=localStorage.getItem(DRAFT_KEY);
+    if(raw!==null){
+      const entries=JSON.parse(raw);
+      if(Array.isArray(entries)&&entries.every(d=>d&&["id","name","mode","temperature","spin","options"].every(k=>typeof d[k]==="string")))return entries;
+    }
+  }catch{ /* Demo remains usable when browser storage is unavailable. */ }
+  return EXAMPLES.map(d=>({...d}));
+}
+let drafts=readDrafts(), editingId=null;
+function saveDrafts(next){
+  try{localStorage.setItem(DRAFT_KEY,JSON.stringify(next));}
+  catch{notice("Browser storage is unavailable. Draft not saved.",true);return false;}
+  drafts=next;renderDrafts();return true;
+}
+function icon(name){
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("class","icon");svg.setAttribute("aria-hidden","true");
+  const use=document.createElementNS("http://www.w3.org/2000/svg","use");use.setAttribute("href","#i-"+name);svg.append(use);return svg;
+}
+function descriptions(draft){
+  return [[draft.mode,draft.temperature].filter(Boolean).join(" · "),[draft.spin&&draft.spin+" spin",draft.options].filter(Boolean).join(" · ")].filter(Boolean);
+}
+function renderDrafts(){
+  const grid=$("home-cards"),list=$("cycle-list");grid.replaceChildren();list.replaceChildren();
+  for(const draft of drafts){
+    const theme=["light","dark"].includes(draft.theme)?draft.theme:"neutral";
+    const card=node("article",undefined,"cycle-card "+theme);
+    const edit=node("button",undefined,"card-edit");edit.type="button";edit.setAttribute("aria-label","Edit "+draft.name);
+    edit.append(icon(draft.icon==="towels"?"towels":"shirt"),node("h3",draft.name));
+    const desc=descriptions(draft);
+    for(const line of desc)edit.append(node("p",line));
+    if(!desc.length)edit.append(node("p","Choose settings"));
+    if(theme==="neutral")edit.append(node("p","Edit settings","edit-caption"));
+    edit.onclick=()=>editDraft(draft.id);card.append(edit);
+    if(theme!=="neutral"){
+      const start=node("button",undefined,"start-button");start.type="button";start.disabled=true;
+      start.setAttribute("aria-label","Start "+draft.name+" (not available)");start.title="Remote start has not been verified.";
+      start.append(icon("play"),document.createTextNode("Start"));card.append(start);
+    }
+    grid.append(card);
+    const entry=node("div",undefined,"cycle-list-item"),info=node("div");
+    info.append(node("h3",draft.name),node("p",desc.join(" · ")||"No settings yet"));
+    entry.append(info,action("Edit",()=>editDraft(draft.id)));list.append(entry);
+  }
+  const create=node("button",undefined,"cycle-card create-card");create.type="button";
+  create.append(icon("plus"),node("h3","Create cycle"),node("p","Save a new preset"));
+  create.onclick=()=>editDraft();grid.append(create);
+  if(!drafts.length)list.append(node("p","No drafts yet. Create a cycle to get started."));
+}
+function editDraft(id=null){
+  const d=drafts.find(item=>item.id===id);
+  editingId=d?.id??null;navigate("cycles");notice("");
+  $("form-title").textContent=d?"Edit cycle":"Create cycle";
+  for(const key of ["name","mode","temperature","spin","options"])$("cycle-"+key).value=d?.[key]??"";
+  $("cycle-delete").hidden=!d;$("cycle-form").hidden=false;
+  $("cycle-name").focus({preventScroll:true});$("cycle-form").scrollIntoView({block:"nearest"});
+}
+$("home-add").onclick=()=>editDraft();
+$("cycles-add").onclick=()=>editDraft();
+$("cycle-cancel").onclick=()=>{$("cycle-form").hidden=true;editingId=null;};
+$("cycle-form").onsubmit=event=>{
+  event.preventDefault();
+  const values=Object.fromEntries(["name","mode","temperature","spin","options"].map(k=>[k,$("cycle-"+k).value.trim()]));
+  if(!values.name){notice("Enter a cycle name.",true);return;}
+  const old=drafts.find(d=>d.id===editingId);
+  const draft={id:old?.id??"draft-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),theme:old?.theme??"neutral",icon:old?.icon??"shirt",...values};
+  if(saveDrafts(old?drafts.map(d=>d.id===editingId?draft:d):[...drafts,draft])){
+    $("cycle-form").hidden=true;editingId=null;notice("Draft saved on this browser.");navigate("home");
+  }
+};
+$("cycle-delete").onclick=()=>{
+  if(editingId&&confirm("Delete this draft cycle?")&&saveDrafts(drafts.filter(d=>d.id!==editingId))){
+    $("cycle-form").hidden=true;editingId=null;notice("Draft deleted.");
+  }
+};
+document.addEventListener("DOMContentLoaded",()=>{
+  renderDrafts();
+  const auth=new URLSearchParams(location.search).get("auth");
+  if(auth)history.replaceState(null,"","/#diagnostics");
+  showView(routeFromLocation());
+  run(async()=>{
+    try{await getStatus();}
+    catch(error){$("source").textContent="Status unavailable";throw error;}
+    if(state.view==="diagnostics"&&state.status.connected.connected&&!state.devicesLoaded)await discover();
+    if(auth)notice(auth==="success"?"Authorization stored.":"Authorization failed; check callback configuration and try again.",auth!=="success");
+  });
+});
+setInterval(()=>{
+  if(state.view==="history")run(async()=>{
+    await loadRecords();
+    const session=state.sessions.find(s=>s.id===state.session);
+    if(session&&(session.status==="recording"||session.status!==state.detailStatus))await loadDetails();
+  });
+},5000);
