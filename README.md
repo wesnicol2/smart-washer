@@ -22,7 +22,8 @@ and production mounts separate.
 
 ### First launch: mock
 
-- **Home** is a minimal cycle dashboard with example cards for Wes' lights,
+- **Home** is a full-screen cycle dashboard with a persistent bottom navigation
+  dock and example tiles for Wes' lights,
   Wes' darks and Towels. Tap a card's name/settings or **Cycles** to edit
   its draft, and **Create cycle** to add another. Drafts are browser-local
   preferences, not verified appliance presets; Start is disabled until real

@@ -111,7 +111,9 @@ must precede claims about specific settings or ability to remote start.
   necessary for this small initial explorer.
 - Home follows the owner's two-column preset-card concept, with the detailed
   capability explorer and connection tools under Diagnostics, and recordings
-  under History. The example cycle settings are editable browser-local drafts:
+  under History. The app uses the full viewport rather than an enclosing card;
+  the fixed navigation dock remains reachable on short and long views, with
+  safe-area and bottom content space reserved. The example cycle settings are editable browser-local drafts:
   they are not verified compatibility, server-synced presets, or appliance
   writes. The home badge reports connection mode/selection, never unverified
   remote-start readiness. Start buttons remain disabled until Phase 3 safety
