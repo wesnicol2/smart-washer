@@ -1,3 +1,4 @@
-# Runtime dependencies -- this is what the Dockerfile installs.
-# The day-one service is stdlib-only, so this file starts empty on purpose.
-# Dev/test-only tools belong in pyproject.toml's [project.optional-dependencies].
+# Runtime dependencies; development tools are in pyproject.toml.
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+httpx>=0.28,<1

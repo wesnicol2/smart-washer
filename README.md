@@ -1,98 +1,108 @@
 # smart-washer
 
-A containerized Python service. Describe what it does here — one or two
-sentences, from the outside in.
-
-> **Fresh from the template?** Work through
-> [docs/new-repo-checklist.md](docs/new-repo-checklist.md) first. It covers the
-> handful of things GitHub does not copy when you click *Use this template*.
+A private, Wi-Fi-first control and telemetry application for GE SmartHQ washers.
+Initial target: GFW510SCN2WW. Phase 1a is read-only capability exploration and
+explicit discovery recording. Real access requires SmartHQ authorization.
 
 ## Run it
 
-CI publishes the image to GHCR, so there's nothing to build:
+Use the existing Unraid Test container tracking
+`ghcr.io/wesnicol2/smart-washer:test`, or the existing Compose services:
 
 ```bash
-docker run -d \
-  --name smart-washer \
-  -p 8080:8000 \
-  -v /mnt/user/appdata/smart-washer/data:/srv/data \
-  ghcr.io/wesnicol2/smart-washer:latest
+cp .env.example .env   # choose unused host ports
+docker compose up -d smart-washer-test
 ```
 
-Then open `http://<host>:8080/health`. Or use the compose file, which mounts
-`./data` and reads `.env`:
+Open the configured Test URL (default `http://<host>:8081/`). Production
+tracks `:latest` and is not updated until a reviewed merge to main. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the promotion process.
+Persistent state belongs in the mounted `/srv/data` directory; keep Test
+and production mounts separate.
 
-```bash
-cp .env.example .env      # pick host ports that aren't already taken
-docker compose up -d
-```
+### First launch: mock
 
-That brings up **two** services: production (`:latest`, `$PROD_PORT`) and test
-(`:test`, `$TEST_PORT`, its own `./data-test` volume). For just the one, name
-it: `docker compose up -d <service>`. The two environments are described in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+- Discover devices, select the example washer, then inspect and filter every
+  field in its synthetic snapshot: metadata, service state, config, command
+  advertisements, unknown values and timestamps. No fixture represents a
+  confirmed capability of your real washer.
+- Refresh or export a new redacted snapshot at any time; idle reads are not archived.
+- In **Discovery recordings**, start an explicit session, manipulate the
+  physical washer only in live mode, inspect observation history and stop.
+  While active the backend polls independently of the browser, retaining
+  initial, periodic and final snapshots (or errors), and permits JSON export
+  and deletion. Recording is limited to one hour, 250 observations, 10 MiB
+  per session, 100 MiB retained payloads, and 200 sessions. The first limit
+  reached stops the recording. A restart marks unfinished sessions interrupted.
+- The first build is polling only: it may miss short transitions and does not
+  receive push events. No washer commands, settings changes or starts are sent.
 
-Mount `/srv/data` somewhere persistent if the service caches anything worth
-keeping across restarts.
+### Connect the actual washer
 
-### Configuration
+1. Register a developer application in the
+   [SmartHQ developer portal](https://developer.smarthq.com/).
+2. Choose a private HTTPS URL for this app reachable by your browser
+   (e.g. private reverse proxy over Tailscale). Register that exact URL with
+   `/auth/callback` appended as the callback. Disable URL/query logging on
+   the proxy, especially for the OAuth callback. Do not expose the service
+   to the public internet.
+3. Set the following environment variables in the Test container and recreate it.
+   Enter credentials locally, never in an issue or source control.
+4. Open the same HTTPS origin, log into Smart Washer as `washer` with your
+   application password, click **Authorize SmartHQ**, and sign in on GE's
+   own page. Discover and explicitly choose your actual washer.
+5. If authorization fails, verify the callback and developer API access.
+   Disconnect removes local authorization, not GE's cloud token grant.
+   Reauthorization may reuse the browser's SmartHQ login.
 
-| Variable    | Required | Default | Purpose                          |
-| ----------- | -------- | ------- | -------------------------------- |
-| `PROD_PORT` | no       | `8080`  | Host port for the production container |
-| `TEST_PORT` | no       | `8081`  | Host port for the test container       |
-| `TZ`        | no       | UTC     | Container timezone               |
+| Variable | Default / purpose |
+|---|---|
+| `SMART_WASHER_MODE` | `mock`; set `live` explicitly |
+| `SMART_WASHER_APP_PASSWORD` | Required in live mode; strongly recommended everywhere |
+| `SMART_WASHER_CLIENT_ID` | Developer portal client ID |
+| `SMART_WASHER_CLIENT_SECRET` | Developer portal client secret |
+| `SMART_WASHER_REDIRECT_URI` | Exact private HTTPS callback URL |
+| `SMART_WASHER_POLL_SECONDS` | 20; permitted 5–300 |
+| `SMART_WASHER_DATA` | `data` relative to working directory (container `/srv/data`) |
+| `PROD_PORT`, `TEST_PORT`, `TZ` | Existing Compose deployment settings |
+
+Authorization and discovery against a real SmartHQ account are not yet
+verified. OAuth tokens are kept locally in a restricted file, not encrypted
+at rest; protect the data mount and backups. Exports redact recognized
+credential and identifier keys; inspect before sharing because unknown fields
+could still contain identifying information.
 
 ## Run from source
 
 ```bash
 pip install -r requirements.txt
-python -m smart_washer.api --host 0.0.0.0 --port 8000
+python -m smart_washer.api --host 127.0.0.1 --port 8000
 ```
 
 ## Test it
 
-Install the development dependencies once:
-
 ```bash
 pip install -e ".[dev]"
-```
-
-After editing Python, let the repository normalize it rather than hand-formatting
-for Ruff:
-
-```bash
 bash scripts/fix
-```
-
-Before every push, run the same verification gate CI runs:
-
-```bash
 bash scripts/verify
 ```
 
-That gate checks Ruff linting and formatting, Python syntax, and the unit tests.
-A deployed Test environment is still required for integration verification after
-`dev/*` is promoted to `feature/*`; it is not required to get linting and unit
-tests green.
+The gate checks Ruff lint/format, Python compilation, and unit tests.
+`node --check smart_washer/web/app.js` additionally verifies JS syntax.
+Exercise a real Test session before promotion to production.
 
-## Endpoints
+## API and project structure
 
-`/health` — returns `{"status": "ok"}`. Everything else is yours to add; see
-`ROUTES` in `smart_washer/api.py`.
+- `GET /health` — liveness, no upstream calls.
+- `GET /api/status`, `/api/devices`, `/api/devices/{id}`, `/api/devices/{id}/export` — connection, discovery and snapshot reads.
+- `/api/auth/*` and `/auth/callback` — OAuth authorization/disconnect.
+- `/api/recordings` — list/start, details, stop, export and delete at session routes.
+- `smart_washer/api.py` — FastAPI entrypoint and application security.
+- `smart_washer/providers.py` — mock and official read-only SmartHQ adapters.
+- `smart_washer/recordings.py` — bounded SQLite discovery sessions.
+- `smart_washer/web/` — bundled responsive capability explorer.
+- `tests/`, `scripts/` — tests and repo-owned verification commands.
+- `data/` — persistent private state, git-ignored.
 
-## Project structure
-
-- `smart_washer/` — the application. `api.py` is the entrypoint (the `Dockerfile`'s
-  `CMD`).
-- `tests/` — unit tests.
-- `scripts/` — repo-owned local fix and verification commands used by agents
-  and CI.
-- `docs/` — long-form docs and the new-repo checklist.
-- `data/` — runtime state, git-ignored; mount this.
-
-## Docs
-
-- [CONTRIBUTING.md](CONTRIBUTING.md) — environments, branching, CI/CD, hygiene.
-- [AGENTS.md](AGENTS.md) — why the code is shaped this way, and which docs an
-  assistant may change on its own.
+See [AGENTS.md](AGENTS.md) for implementation rationale, phase progression and
+limitations; [CONTRIBUTING.md](CONTRIBUTING.md) for deployment and branching.

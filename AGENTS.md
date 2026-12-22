@@ -69,13 +69,80 @@ other runtime conditions that local unit tests do not reproduce.
 
 ## The core idea
 
-<!-- What this project is for, in a paragraph. The thing you would say out loud
-     to explain why it exists. Replace this comment. -->
+The user wants maximum visibility into available settings, telemetry and API
+capabilities, and then the fewest possible actions for repeated laundry. The
+target is GE GFW510SCN2WW with an existing SmartHQ Wi-Fi connection. Discovery
+must precede claims about specific settings or ability to remote start.
+
+## Phased implementation
+
+1. **Connectivity and discovery, read-only.** 1a delivers a mock-first web
+   application, official v2 OAuth adapter, raw service/config/state/command
+   capability explorer, and explicit snapshot recordings. Complete Phase 1
+   with actual account authorization, device-selected event stream, source
+   reconciliation, verified schema/labels and versioned capability report.
+   Evaluate the optional independently authenticated read-only gehomesdk ERD
+   comparator, without guessing registers. Live account/device support is
+   not yet verified.
+2. **Comprehensive controls.** Capability-derived settings editor showing all
+   returned compatible options, unknowns, and advertised vs observed verified
+   writes. Supervised reversible tests only; test with the owner present,
+   determine physical arming and readiness, never override built-in interlocks.
+3. **Application-triggered laundry.** Open a telemetry session before any
+   command. Check live state, apply verified settings, confirm exact readback
+   and readiness, send one start, verify observed running, record all received
+   raw/decoded observations and gaps until completion. No blind command retry,
+   automatic start, or command replay after restart.
+4. **Personal presets.** Named recipes like Wes' lights and Wes' darks whose
+   settings Wes chooses after experiments. Save, repeat, and favorites. One
+   deliberate click when all settings/readiness are verified; if preparation
+   or physical arming is required, report that honestly and don't auto-start.
+   Preserve the advanced controls and telemetry view.
+5. **Refine from use.** Improve capture coverage, reports, completion
+   notifications if requested, convenience and reliability. No mandatory
+   idle/unrelated-load archives, hardware modifications, or native preset
+   overwrites.
 
 ## Architecture decisions
 
-<!-- One subsection per decision that a reader would otherwise second-guess.
-     Say what the alternative was and why it lost. -->
+- FastAPI routes + separate provider protocol; static HTML/CSS/JS for Phase 1a
+  to avoid introducing a second build pipeline before discovering device
+  capabilities. React/TypeScript from the original plan is deferred, not
+  necessary for this small initial explorer.
+- Official SmartHQ documented v2 Digital Twin first. Fixed HTTPS API and
+  authorization origins, no generic HTTP proxy or command API. Unknown fields
+  are preserved, fixture values synthetic. Service tuple, config, state and
+  supportedCommands are not interchangeable; advertised commands are never
+  counted as verified. Snapshot receipt time is not sensor freshness.
+- Auth code/state with single-use, short-lived server state and Secure cookie
+  bound to the initiating browser; offline refresh token stored server-side as
+  0600 via atomic replace. Refresh is serialized; ambiguous failures require
+  reauthorization (no repeated rotation). Basic app authentication in live
+  mode, private HTTPS, no CORS, mutation header, no request URL access log.
+  Data mounts and reverse proxy logs must be protected. Disconnect is local.
+- Explicit polling sessions only, one at a time. Initial/poll/final snapshots
+  and safe errors in SQLite WAL, no dashboard archival. Record received time
+  and preserve source timestamps. Limited duration/observation count/retained
+  payload bytes/session count; delete old sessions to free logical capacity.
+  Abandoned sessions marked interrupted after restart. A snapshot sequence
+  is not an event stream; short transitions may be missed. Stream reconnect,
+  deduplication and optional ERD collection are next Phase 1 work.
+- Live API request/response and OAuth details need integration testing; docs
+  differ on refresh and event-stream endpoint details. Do not assume an
+  approved developer client is already available. The provider's OAuth
+  token exchange uses form encoding at /oauth2/token. No live call has been
+  made in development.
+- Keep deployment conventions unchanged: separate test and production state,
+  template image/port/entrypoint. The existing image uses the template default
+  container UID; non-root mount compatibility must be verified on the server
+  before changing that. No privileged devices or hardware access.
+
+Primary references:
+[SmartHQ authorization](https://docs.smarthq.com/device-control-and-monitoring/authorization/),
+[Digital Twin tutorial](https://docs.smarthq.com/device-control-and-monitoring/tutorial/),
+[event stream](https://docs.smarthq.com/device-control-and-monitoring/real-time-device-updates/),
+[washer model](https://docs.smarthq.com/data-model/devices/washer/),
+[optional GEHome SDK](https://github.com/simbaja/gehome).
 
 ## Deployment shape
 
@@ -101,16 +168,13 @@ pull credential; it needed one anyway.
 
 ## Repo history worth not relearning
 
-<!-- Things that were tried and abandoned, and dead ends someone will otherwise
-     walk into a second time. Write these down when they happen, not later. -->
+Phase 1a replaces the day-one WSGI health skeleton. /health remains stable.
 
 ## Things deliberately not done
 
 - **No mypy, no ESLint.** Ruff only. See `CONTRIBUTING.md`.
-- **No web framework in the starting skeleton.** `app/api.py` is a stdlib WSGI
-  app so the template ships with zero runtime dependencies and the Docker layer
-  cache stays trivial. Add one the moment you actually need routing, validation
-  or async — this is a starting point, not a position.
+- No appliance writes, cycle presets or start controls until real capabilities and safety constraints are understood.
+- No continuous recording; only explicit discovery sessions today, application-triggered wash sessions later.
 
 <!-- Add your own. This section is most useful when it records the obvious
      thing you chose not to build, and why. -->
