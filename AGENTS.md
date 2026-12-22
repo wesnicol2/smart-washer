@@ -109,6 +109,13 @@ must precede claims about specific settings or ability to remote start.
   to avoid introducing a second build pipeline before discovering device
   capabilities. React/TypeScript from the original plan is deferred, not
   necessary for this small initial explorer.
+- Home follows the owner's two-column preset-card concept, with the detailed
+  capability explorer and connection tools under Diagnostics, and recordings
+  under History. The example cycle settings are editable browser-local drafts:
+  they are not verified compatibility, server-synced presets, or appliance
+  writes. The home badge reports connection mode/selection, never unverified
+  remote-start readiness. Start buttons remain disabled until Phase 3 safety
+  checks and actual control have been implemented.
 - Official SmartHQ documented v2 Digital Twin first. Fixed HTTPS API and
   authorization origins, no generic HTTP proxy or command API. Unknown fields
   are preserved, fixture values synthetic. Service tuple, config, state and
@@ -173,7 +180,7 @@ Phase 1a replaces the day-one WSGI health skeleton. /health remains stable.
 ## Things deliberately not done
 
 - **No mypy, no ESLint.** Ruff only. See `CONTRIBUTING.md`.
-- No appliance writes, cycle presets or start controls until real capabilities and safety constraints are understood.
+- No appliance writes, verified cycle presets or enabled start controls until real capabilities and safety constraints are understood. Browser-local draft editing is presentation-only.
 - No continuous recording; only explicit discovery sessions today, application-triggered wash sessions later.
 
 <!-- Add your own. This section is most useful when it records the obvious
