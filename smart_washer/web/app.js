@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const state = {status:null, snapshot:null, sessions:[], device:"", session:"", view:null, devicesLoaded:false};
+const state = {status:null, snapshot:null, sessions:[], device:"", washer:null, session:"", view:null, devicesLoaded:false, selecting:false, selectionEpoch:0};
 function node(tag, text, cls) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -57,26 +57,54 @@ function renderSnapshot(){
   if(!parent.children.length)parent.append(node("p","No matching fields."));
   $("snapshot-export").disabled=false;
 }
+function washerLabel(washer){
+  return [washer.name||"Washer",washer.model].filter(Boolean).join(" · ");
+}
+function applyWasher(washer){
+  const next=washer&&state.status?.connected.connected?washer.deviceId:"";
+  if(state.device!==next){state.snapshot=null;clearSnapshot();}
+  state.device=next;state.washer=washer;
+  const select=$("device");
+  if(next&&!Array.from(select.options).some(o=>o.value===next)){
+    const option=node("option",washerLabel(washer));option.value=next;select.append(option);
+  }
+  select.value=next;
+  $("washer-model").textContent=washer?(washer.model||washer.name):state.status?.targetModel||"GFW510SCN2WW";
+  updateSelection();
+}
 async function getStatus(){
-  state.status=await api("/api/status");const s=state.status;
-  $("source").textContent=s.source==="mock"?"Mock mode":state.device?"Read only":s.connected.connected?"Select washer":"Not connected";
-  $("washer-model").textContent=s.targetModel || "GFW510SCN2WW";
+  if(state.selecting)return;
+  const epoch=state.selectionEpoch,s=await api("/api/status");
+  // Do not let an in-flight status response undo a new explicit selection.
+  if(state.selecting||epoch!==state.selectionEpoch)return;
+  state.status=s;
+  $("source").textContent=s.source==="mock"?"Mock mode":s.connected.connected?"Select washer":"Not connected";
   $("connection").textContent=s.connected.message;
   $("authorize").hidden=s.source==="mock"||!s.connected.configured;
+  $("authorize").textContent=s.connected.connected?"Reauthorize SmartHQ":"Authorize SmartHQ";
   $("disconnect").hidden=s.source==="mock"||!s.connected.connected;
   $("poll-info").textContent="Snapshots every "+s.pollSeconds+" seconds while recording, plus initial and final reads. Event streaming not implemented.";
+  applyWasher(s.washer);
 }
 async function discover(){
-  const data=await api("/api/devices"); state.devicesLoaded=true; const select=$("device"); select.replaceChildren(node("option","Select a device"));select.firstChild.value="";
+  if(state.selecting)return;
+  const epoch=state.selectionEpoch,data=await api("/api/devices");
+  if(state.selecting||epoch!==state.selectionEpoch)return;
+  state.devicesLoaded=true;const select=$("device");
+  select.replaceChildren(node("option","Select household washer"));select.firstChild.value="";
   const entries=data.devices.filter(d=>typeof d.deviceId==="string");
   for(const d of entries){
-    const option=node("option",[d.deviceName||d.nickname||d.deviceType||"Device",d.modelNumber||d.model].filter(Boolean).join(" · "));
+    const option=node("option",[d.deviceName||d.nickname||d.deviceType||"Washer",d.modelNumber||d.model].filter(Boolean).join(" · "));
     option.value=d.deviceId;select.append(option);
   }
-  if(entries.some(d=>d.deviceId===state.device))select.value=state.device;
-  else {state.device="";state.snapshot=null;clearSnapshot();}
-  updateSelection();
-  notice(entries.length+" device(s) returned. Select your washer.");
+  applyWasher(data.washer);
+  if(data.washer&&!entries.some(d=>d.deviceId===data.washer.deviceId)){
+    notice("The saved household washer was not returned by SmartHQ. Verify the account or intentionally select a different washer.",true);
+  }else if(state.device){
+    if(!state.snapshot)await refresh();
+  }else{
+    notice(entries.length+" washer(s) returned. Select the household washer once.");
+  }
 }
 function clearSnapshot(){ $("fields").replaceChildren(); $("raw").textContent="No snapshot loaded."; $("freshness").textContent="Select an appliance to see all available data."; $("field-count").textContent="—"; $("service-count").textContent="—"; $("snapshot-export").disabled=true; }
 async function refresh(){
@@ -86,7 +114,7 @@ async function refresh(){
 function updateSelection(){
   $("refresh").disabled=!state.device;
   $("start-record").disabled=!state.device||state.sessions.some(x=>x.status==="recording");
-  $("record-device").textContent=state.device?"Selected: "+$("device").selectedOptions[0]?.textContent:"Select your washer in Diagnostics.";
+  $("record-device").textContent=state.device&&state.washer?"Household washer: "+washerLabel(state.washer):"Set up the household washer in Diagnostics.";
   $("history-diagnostics").hidden=Boolean(state.device);
   if(state.status && state.status.source!=="mock")$("source").textContent=state.device?"Read only":state.status.connected.connected?"Select washer":"Not connected";
 }
@@ -137,10 +165,30 @@ async function loadDetails(){
   }
 }
 $("devices").onclick=()=>run(discover);
-$("device").onchange=()=>{state.device=$("device").value;state.snapshot=null;clearSnapshot();updateSelection();if(state.device)run(refresh);};
+$("device").onchange=()=>run(async()=>{
+  const select=$("device"),id=select.value;
+  if(!id||id===state.device){select.value=state.device;return;}
+  if(state.washer&&!confirm("Change the washer for everyone using this app?")){
+    select.value=state.device;return;
+  }
+  state.selectionEpoch++;state.selecting=true;select.disabled=true;
+  try{
+    const result=await api("/api/washer","PUT",{device_id:id});
+    applyWasher(result.washer);
+  }catch(error){select.value=state.device;throw error;}
+  finally{state.selecting=false;select.disabled=false;}
+  await refresh();
+});
 $("refresh").onclick=()=>run(refresh);
-$("authorize").onclick=()=>run(async()=>{const d=await api("/api/auth/begin","POST");location.assign(d.url);});
-$("disconnect").onclick=()=>run(async()=>{await api("/api/auth/disconnect","POST");state.device="";state.snapshot=null;state.devicesLoaded=false;clearSnapshot();$("device").replaceChildren(node("option","Select a device"));$("device").firstChild.value="";await getStatus();updateSelection();notice("Disconnected locally.");});
+$("authorize").onclick=()=>run(async()=>{if(state.status?.connected.connected&&!confirm("Reauthorize the shared SmartHQ connection for everyone?"))return;const d=await api("/api/auth/begin","POST");location.assign(d.url);});
+$("disconnect").onclick=()=>run(async()=>{
+  if(!confirm("Disconnect the shared washer for everyone?"))return;
+  state.selectionEpoch++;state.selecting=true;
+  try{await api("/api/auth/disconnect","POST");}finally{state.selecting=false;}
+  state.devicesLoaded=false;
+  $("device").replaceChildren(node("option","Select household washer"));$("device").firstChild.value="";
+  await getStatus();notice("Household washer disconnected.");
+});
 $("snapshot-export").onclick=()=>location.assign(devicePath()+"/export");
 $("filter").oninput=renderSnapshot;
 
@@ -244,6 +292,10 @@ document.addEventListener("DOMContentLoaded",()=>{
     if(auth)notice(auth==="success"?"Authorization stored.":"Authorization failed; check callback configuration and try again.",auth!=="success");
   });
 });
+// A status read is local only. Other open browsers learn about household
+// changes, and the server rejects any stale appliance ID regardless.
+window.addEventListener("focus",()=>{if(!state.selecting)run(getStatus);});
+setInterval(()=>{if(!document.hidden&&!state.selecting)run(getStatus);},10000);
 setInterval(()=>{
   if(state.view==="history")run(async()=>{
     await loadRecords();
