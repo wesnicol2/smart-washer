@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Washer</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div><strong class="brand">Smart Washer</strong><span class="subtle">GFW510SCN2WW</span></div>
+  <span id="source" class="pill">Connecting…</span>
+</header>
+<main>
+  <section class="card connection">
+    <div class="section-top"><div><h1>Washer explorer</h1><p id="connection">Checking connection…</p></div><span class="pill">Read only</span></div>
+    <div class="actions"><button id="authorize" hidden>Authorize SmartHQ</button><button id="disconnect" hidden class="secondary">Disconnect</button><button id="devices" class="secondary">Discover devices</button></div>
+    <label for="device">Appliance</label>
+    <div class="actions"><select id="device"><option value="">Select a device</option></select><button id="refresh" disabled>Refresh snapshot</button></div>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </section>
+  <nav aria-label="Views"><button id="explorer-tab" aria-pressed="true">Capabilities</button><button id="recordings-tab" aria-pressed="false">Discovery recordings</button></nav>
+  <section id="explorer">
+    <div id="snapshot-summary" class="stats">
+      <div><span>Services</span><strong id="service-count">—</strong></div>
+      <div><span>Raw fields</span><strong id="field-count">—</strong></div>
+      <div><span>Verified writable</span><strong>0</strong></div>
+    </div>
+    <section class="card">
+      <div class="section-top"><div><h2>Device snapshot</h2><p id="freshness">Select an appliance to see all available data.</p></div><button id="snapshot-export" disabled class="secondary">Export JSON</button></div>
+      <label for="filter">Filter field names or values</label><input id="filter" type="search" placeholder="e.g. remaining, cycle, door, temperature">
+      <div id="fields"></div>
+      <details><summary>Raw snapshot</summary><pre id="raw">No snapshot loaded.</pre></details>
+    </section>
+  </section>
+  <section id="recordings" hidden>
+    <section class="card">
+      <div class="section-top"><div><h2>Record a discovery session</h2><p id="poll-info">Periodic snapshots only; no background archive.</p></div></div>
+      <div class="actions"><button id="start-record" disabled>Start recording</button><button id="reload-records" class="secondary">Refresh list</button></div>
+      <div id="record-list"></div>
+    </section>
+    <section class="card" id="detail-card" hidden>
+      <div class="section-top"><h2>Session observations</h2><button id="record-export" class="secondary">Export JSON</button></div>
+      <p id="record-meta"></p><div id="record-detail"></div>
+    </section>
+  </section>
+</main>
+<footer>Phase 1 · No remote washer commands</footer>
+</body>
+</html>
