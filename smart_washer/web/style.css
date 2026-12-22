@@ -1,24 +1,32 @@
 :root {
   color-scheme: dark;
-  --bg: #111214; --surface: #1b1c1e; --raised: #242628;
+  --bg: #151618; --surface: #1b1c1e; --raised: #242628;
+  --dock-height: 72px; --content-width: 720px;
   --text: #f3f4f5; --muted: #afb3b9; --line: #35373a;
   --accent: #7193b5; --accent-text: #10171e; --soft: #293a4b; --error: #ff9ba6;
   font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 280px; background: var(--bg); color: var(--text); }
+html { scroll-padding-bottom: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px) + 24px); }
+body { margin: 0; min-width: 280px; min-height: 100vh; min-height: 100dvh; background: var(--bg); color: var(--text); }
 [hidden] { display: none !important; }
 .icon-definitions { position: absolute; height: 0; width: 0; overflow: hidden; }
 .icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-.app-shell { width: min(100% - 32px, 720px); margin: 24px auto; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); padding: 0 20px; }
-.washer-header { display: flex; align-items: center; gap: 11px; padding: 24px 0; border-bottom: 1px solid var(--line); }
+/* The page is the app surface, not an enclosing card. Reserve space for the
+   fixed dock on every view, including long diagnostics and short pages. */
+.app-shell {
+  width: 100%; max-width: var(--content-width); margin: 0 auto;
+  padding: 0 20px calc(var(--dock-height) + env(safe-area-inset-bottom, 0px) + 20px);
+  min-height: 100vh; min-height: 100dvh;
+}
+.washer-header { display: flex; align-items: center; gap: 11px; padding: max(20px, env(safe-area-inset-top, 0px)) 0 19px; border-bottom: 1px solid var(--line); }
 .washer-icon { width: 34px; height: 34px; }
 .washer-name { flex: 1; min-width: 0; }
 .washer-name h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -.035em; margin: 0; }
 .washer-name p { margin: 4px 0 0; font-size: .83rem; overflow-wrap: anywhere; }
 .pill { border-radius: 18px; background: var(--soft); color: #b8d4eb; font-size: .73rem; font-weight: 650; padding: .24rem .58rem; white-space: nowrap; }
-.app-content { min-height: 320px; }
-.view { padding: 22px 0; }
+.app-content { min-width: 0; }
+.view { padding: 20px 0; }
 .section-top, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .section-top { justify-content: space-between; }
 h1, h2, h3, p { margin: 0 0 .6rem; }
@@ -35,8 +43,9 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .icon-button { display: grid; place-items: center; width: 42px; height: 42px; background: transparent; color: var(--text); padding: 0; }
 .icon-button .icon { width: 22px; height: 22px; }
-.cycle-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
-.cycle-card { min-width: 0; display: flex; flex-direction: column; align-items: stretch; padding: 16px; border: 1px solid var(--line); border-radius: 20px; min-height: 168px; }
+.cycle-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.cycle-card { min-width: 0; display: flex; flex-direction: column; align-items: stretch; padding: 16px; border: 0; border-radius: 15px; min-height: 132px; }
+.cycle-card.neutral, .create-card { border-radius: 0; border-top: 1px solid var(--line); padding: 16px 8px; }
 .cycle-card.light { background: #e3edf5; color: #20252b; border-color: transparent; }
 .cycle-card.dark { background: #253142; color: #f2f5f7; border-color: transparent; }
 .cycle-card .icon { width: 30px; height: 30px; }
@@ -47,7 +56,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .card-edit p { margin: 0 0 .4rem; color: var(--muted); }
 .cycle-card.light p { color: #515c66; }
 .cycle-card.dark p { color: #b8c2cd; }
-.start-button { display: flex; justify-content: center; align-items: center; gap: 7px; border-radius: 14px; width: 100%; background: #426584; color: white; font-size: 1rem; min-height: 48px; margin-top: 10px; }
+.start-button { display: flex; justify-content: center; align-items: center; gap: 7px; border-radius: 10px; width: 100%; background: #426584; color: white; font-size: 1rem; min-height: 48px; margin-top: 10px; }
 .dark .start-button { background: #56728f; }
 .start-button:disabled { opacity: .92; color: #e1e8ef; background: #496781; }
 .dark .start-button:disabled { background: #4a627b; color: #dbe3e9; }
@@ -56,9 +65,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .create-card { text-align: left; background: transparent; color: var(--text); font-weight: 400; align-items: flex-start; justify-content: flex-start; }
 .create-card h3 { margin: 9px 0 12px; font-size: 1.14rem; }
 .create-card p { margin: 0; }
-.bottom-nav { position: sticky; bottom: 0; z-index: 1; padding: 11px 0 max(14px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 4px; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 24px 24px; }
-.bottom-nav button { display: flex; flex-direction: column; gap: 5px; align-items: center; justify-content: center; background: transparent; color: var(--muted); font-size: .76rem; font-weight: 500; border: 0; padding: 8px 2px; border-radius: 10px; min-width: 0; }
-.bottom-nav button[aria-current="page"] { color: #d7e7f4; background: #2c3845; font-weight: 650; }
+/* A viewport-anchored navigation dock, independent of document height. */
+.bottom-nav {
+  position: fixed; inset: auto 0 0; z-index: 10;
+  height: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px));
+  padding: 5px max(8px, calc((100% - var(--content-width) + 40px) / 2))
+    calc(5px + env(safe-area-inset-bottom, 0px));
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+  border-top: 1px solid var(--line); background: var(--surface);
+}
+.bottom-nav button { position: relative; display: flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; background: transparent; color: var(--muted); font-size: .76rem; font-weight: 500; border: 0; padding: 5px 2px; border-radius: 0; min-width: 0; }
+.bottom-nav button[aria-current="page"] { color: #a9c9e9; font-weight: 650; }
+.bottom-nav button[aria-current="page"]::before {
+  content: ""; position: absolute; top: 0; width: 24px; height: 3px;
+  border-radius: 3px; background: #a9c9e9;
+}
 .bottom-nav .icon { width: 22px; height: 22px; }
 .card { background: var(--raised); border: 1px solid var(--line); border-radius: 15px; padding: 1rem; margin-bottom: 12px; }
 .view-heading { margin-bottom: 14px; }
@@ -88,18 +109,21 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40rem; overflo
 .record-title { font-weight: 650; margin-bottom: .4rem; }
 .record-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 @media (min-width: 550px) {
-  .app-shell { padding: 0 28px; margin: 36px auto; }
-  .washer-header { padding: 28px 0; }
+  .app-shell { padding-inline: 28px; }
+  .washer-header { padding: 28px 0 20px; }
   .washer-name h1 { font-size: 1.7rem; }
   .cycle-grid { gap: 14px; }
-  .cycle-card { padding: 20px; min-height: 195px; }
+  .cycle-card { padding: 20px; }
+  .cycle-card.neutral, .create-card { padding: 18px 8px; }
   .card-edit h3, .create-card h3 { font-size: 1.35rem; }
   .card-edit p, .create-card p { font-size: 1rem; }
-  .bottom-nav button { font-size: .88rem; }
+  .bottom-nav { padding-inline: max(8px, calc((100% - var(--content-width) + 56px) / 2)); }
+  .bottom-nav button { font-size: .85rem; }
 }
 @media (max-width: 380px) {
-  .app-shell { width: calc(100% - 16px); padding: 0 12px; margin: 12px auto; border-radius: 18px; }
-  .cycle-card { padding: 12px; border-radius: 16px; }
+  .app-shell { padding-inline: 14px; }
+  .cycle-card { padding: 12px; border-radius: 13px; }
+  .cycle-card.neutral, .create-card { border-radius: 0; padding: 14px 6px; }
   .washer-header { gap: 8px; }
   .washer-name h1 { font-size: 1.25rem; }
   .washer-icon { width: 28px; height: 28px; }
