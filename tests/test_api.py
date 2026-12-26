@@ -3,8 +3,11 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from test_recordings import TraceProvider
 
 from smart_washer.api import create_app
+from smart_washer.household import HouseholdWasher
+from smart_washer.recordings import Recorder
 
 ACTION = {"X-Washer-Action": "1"}
 
@@ -47,43 +50,70 @@ def test_fixture_explorer_preserves_raw_and_uncertainty(client):
     assert client.get(f"/api/devices/{selected}/export").json()["deviceId"] == "[redacted]"
 
 
-def test_explicit_recording_and_export(client):
-    assert (
-        client.put("/api/washer", headers=ACTION, json={"device_id": "demo-washer"}).status_code
-        == 200
-    )
-    start = client.post("/api/recordings", json={"device_id": "demo-washer"}, headers=ACTION)
-    assert start.status_code == 201
-    sid = start.json()["id"]
+def test_automatic_history_records_and_exports_without_http_trigger(tmp_path, monkeypatch):
+    provider = TraceProvider()
+    household = HouseholdWasher(tmp_path, provider)
+    household.select(provider.summary)
+    original_start = Recorder.start
+
+    def fast_start(recorder):
+        recorder.interval = 0.02
+        return original_start(recorder)
+
+    monkeypatch.setattr(Recorder, "start", fast_start)
+    with TestClient(
+        create_app(tmp_path, provider=provider, password="pass"),
+        headers={"Authorization": "Basic " + base64.b64encode(b"washer:pass").decode()},
+    ) as client:
+        assert client.get("/api/recordings").json() == {"recordings": []}
+        provider.set_state("active")
+        for _ in range(100):
+            records = client.get("/api/recordings").json()["recordings"]
+            if records:
+                break
+            time.sleep(0.02)
+        assert len(records) == 1
+        sid = records[0]["id"]
+        monitor = client.get("/api/status").json()["monitor"]
+        assert monitor["activeRecordingId"] == sid
+        assert monitor["lastCheckedAt"]
+        assert monitor["message"]
+        assert monitor["runStatus"]
+        assert client.delete(f"/api/recordings/{sid}", headers=ACTION).status_code == 409
+
+        provider.set_state("endofcycle", remaining=35)
+        for _ in range(100):
+            session = client.get(f"/api/recordings/{sid}").json()
+            if session["status"] != "recording":
+                break
+            time.sleep(0.02)
+        assert session["status"] == "completed"
+        assert session["origin"] == "automatic"
+        assert session["cycle"] == "towels"
+        assert session["source"] == "smarthq-v2"
+        exported = client.get(f"/api/recordings/{sid}/export").json()
+        assert exported["samples"][0]["payload"]["raw"]["deviceId"] == "[redacted]"
+        assert client.delete(f"/api/recordings/{sid}").status_code == 403
+        assert client.delete(f"/api/recordings/{sid}", headers=ACTION).status_code == 200
+        assert client.get("/api/recordings").json() == {"recordings": []}
+
+
+def test_manual_recording_routes_removed(client):
     assert (
         client.post(
-            "/api/recordings", json={"device_id": "demo-washer"}, headers=ACTION
+            "/api/recordings", headers=ACTION, json={"device_id": "demo-washer"}
         ).status_code
-        == 409
+        == 405
     )
-    assert client.delete(f"/api/recordings/{sid}", headers=ACTION).status_code == 409
-    assert client.post(f"/api/recordings/{sid}/stop", headers=ACTION).status_code == 200
-    for _ in range(100):
-        session = client.get(f"/api/recordings/{sid}").json()
-        if session["status"] != "recording":
-            break
-        time.sleep(0.02)
-    assert session["status"] == "completed"
-    assert [sample["kind"] for sample in session["samples"]] == ["initial", "final"]
-    assert session["source"] == "mock"
-    exported = client.get(f"/api/recordings/{sid}/export").json()
-    assert exported["samples"][0]["payload"]["raw"]["deviceId"] == "[redacted]"
-    assert client.delete(f"/api/recordings/{sid}", headers=ACTION).status_code == 200
-    assert client.get("/api/recordings").json() == {"recordings": []}
+    assert client.post("/api/recordings/unknown/stop", headers=ACTION).status_code == 404
 
 
 def test_csrf_header_required(client):
-    assert client.post("/api/recordings", json={"device_id": "demo-washer"}).status_code == 403
+    assert client.delete("/api/recordings/unknown").status_code == 403
     assert (
-        client.post(
-            "/api/recordings",
+        client.delete(
+            "/api/recordings/unknown",
             headers={**ACTION, "Sec-Fetch-Site": "cross-site"},
-            json={"device_id": "demo-washer"},
         ).status_code
         == 403
     )
@@ -153,7 +183,7 @@ def test_oauth_state_bound_and_single_use(tmp_path):
         assert not provider.path.exists()
 
 
-def test_home_defaults_to_simple_dashboard_with_advanced_views_hidden(client):
+def test_home_defaults_to_automatic_history_without_manual_controls(client):
     from html.parser import HTMLParser
 
     class Layout(HTMLParser):
@@ -171,10 +201,10 @@ def test_home_defaults_to_simple_dashboard_with_advanced_views_hidden(client):
 
     layout = Layout()
     layout.feed(client.get("/").text)
-    assert "hidden" not in layout.elements["home-view"]
-    for view in ("cycles-view", "recordings", "diagnostics-view"):
-        assert "hidden" in layout.elements[view]
-    assert set(layout.nav) == {"home", "cycles", "history", "diagnostics"}
-    assert layout.nav["home"]["aria-current"] == "page"
-    assert "home-cards" in layout.elements
-    assert "disabled" in layout.elements["start-record"]
+    assert "hidden" not in layout.elements["recordings"]
+    assert "hidden" in layout.elements["diagnostics-view"]
+    assert set(layout.nav) == {"history", "diagnostics"}
+    assert layout.nav["history"]["aria-current"] == "page"
+    assert "start-record" not in layout.elements
+    assert "cycles-view" not in layout.elements
+    assert "home-cards" not in layout.elements

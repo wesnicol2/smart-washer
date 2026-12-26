@@ -1,8 +1,8 @@
 # smart-washer
 
 A private, Wi-Fi-first control and telemetry application for GE SmartHQ washers.
-Initial target: GFW510SCN2WW. Phase 1a is read-only capability exploration and
-explicit discovery recording. Real access requires SmartHQ authorization.
+Initial target: GFW510SCN2WW. The app is read-only and automatically records
+observed washer cycles. Real access requires SmartHQ authorization.
 
 ## Run it
 
@@ -20,28 +20,30 @@ tracks `:latest` and is not updated until a reviewed merge to main. See
 Persistent state belongs in the mounted `/srv/data` directory; keep Test
 and production mounts separate.
 
-### First launch: mock
+### History
 
-- **Home** is a full-screen cycle dashboard with a persistent bottom navigation
-  dock and example tiles for Wes' lights,
-  Wes' darks and Towels. Tap a card's name/settings or **Cycles** to edit
-  its draft, and **Create cycle** to add another. Drafts are browser-local
-  preferences, not verified appliance presets; Start is disabled until real
-  capabilities and commands are understood.
-- In **Diagnostics**, discover devices, select the example washer, then inspect and filter every
-  field in its synthetic snapshot: metadata, service state, config, command
-  advertisements, unknown values and timestamps. No fixture represents a
-  confirmed capability of your real washer.
-- Refresh or export a new redacted snapshot at any time; idle reads are not archived.
-- In **History**, start an explicit discovery session, manipulate the
-  physical washer only in live mode, inspect observation history and stop.
-  While active the backend polls independently of the browser, retaining
-  initial, periodic and final snapshots (or errors), and permits JSON export
-  and deletion. Recording is limited to one hour, 250 observations, 10 MiB
-  per session, 100 MiB retained payloads, and 200 sessions. The first limit
-  reached stops the recording. A restart marks unfinished sessions interrupted.
-- The first build is polling only: it may miss short transitions and does not
-  receive push events. No washer commands, settings changes or starts are sent.
+History is the default screen. Once the household washer is selected, the
+server checks its SmartHQ state every 20 seconds (configurable), even with
+both phones closed. Idle and delayed observations are not saved.
+
+- A fresh active or paused state automatically opens a machine-cycle record.
+  A pause remains part of that record. Explicit end-of-cycle finalizes it;
+  an unexpected idle, cycle change or incomplete observation is not treated
+  as success. A countdown of zero is not a completion signal.
+- Records retain all captured snapshots and gaps, the observed cycle name,
+  start/end times, and outcome. A run first discovered in progress is marked
+  as having an unknown start. Source timestamps and polling gaps are visible;
+  exact transitions can be missed. The API does not provide an event stream yet.
+- History persists across restarts. An in-progress automatic record can resume
+  for the selected washer with a restart gap. Older manually recorded sessions
+  remain available as legacy discovery recordings, not verified wash outcomes.
+- There is no fixed duration or sample count limit. Capture pauses when
+  storage is unavailable or free space is below the protective reserve
+  (100 MiB); historical records are never automatically deleted.
+- Inspect, export or delete completed records. Manual start/stop recording
+  controls and unverified draft recipes have been removed.
+- Diagnostics retains connection setup and a manual snapshot explorer.
+  No appliance commands are sent. Mock mode uses a synthetic idle washer.
 
 ### Connect the actual washer
 
@@ -77,8 +79,8 @@ and production mounts separate.
 | `SMART_WASHER_DATA` | `data` relative to working directory (container `/srv/data`) |
 | `PROD_PORT`, `TEST_PORT`, `TZ` | Existing Compose deployment settings |
 
-Authorization and discovery against a real SmartHQ account are not yet
-verified. OAuth tokens are kept locally in a restricted file, not encrypted
+Authorization and discovery were confirmed by the owner on the real washer.
+Automatic monitoring still requires a real Test wash before promotion. OAuth tokens are kept locally in a restricted file, not encrypted
 at rest; protect the data mount and backups. Exports redact recognized
 credential and identifier keys; inspect before sharing because unknown fields
 could still contain identifying information.
@@ -106,14 +108,14 @@ Exercise a real Test session before promotion to production.
 
 - `GET /health` — liveness, no upstream calls.
 - `GET /api/status`, `/api/devices`, `/api/devices/{id}`, `/api/devices/{id}/export` — connection, discovery and snapshot reads.
-- `PUT /api/washer` — explicitly select the shared household washer returned by discovery; status reports the saved choice. Reads/recordings reject any other ID.
+- `PUT /api/washer` — explicitly select the shared household washer returned by discovery; status reports the saved choice. Snapshot reads reject any other ID; the monitor uses only that selected washer.
 - `/api/auth/*` and `/auth/callback` — OAuth authorization/disconnect.
-- `/api/recordings` — list/start, details, stop, export and delete at session routes.
+- `/api/recordings` — list, details, export and delete at session routes; the server starts and ends recordings automatically.
 - `smart_washer/api.py` — FastAPI entrypoint and application security.
 - `smart_washer/providers.py` — mock and official read-only SmartHQ adapters.
 - `smart_washer/household.py` — persistent, provider-scoped household washer selection.
-- `smart_washer/recordings.py` — bounded SQLite discovery sessions.
-- `smart_washer/web/` — bundled responsive dashboard, browser-local draft cycles, history, and capability explorer.
+- `smart_washer/recordings.py` — persistent, state-driven SQLite machine-cycle history and monitoring.
+- `smart_washer/web/` — bundled responsive history and capability explorer.
 - `tests/`, `scripts/` — tests and repo-owned verification commands.
 - `data/` — persistent private state, git-ignored.
 
