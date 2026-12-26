@@ -42,7 +42,9 @@ both phones closed. Idle and delayed observations are not saved.
   (100 MiB); historical records are never automatically deleted.
 - Inspect, export or delete completed records. Manual start/stop recording
   controls and unverified draft recipes have been removed.
-- Diagnostics retains connection setup and a manual snapshot explorer.
+- Settings is the only other tab and contains shared washer connection
+  controls. No diagnostics page or manual snapshot explorer remains.
+  Historical raw observations and the read-only snapshot API remain available.
   No appliance commands are sent. Mock mode uses a synthetic idle washer.
 
 ### Connect the actual washer
@@ -57,12 +59,13 @@ both phones closed. Idle and delayed observations are not saved.
 3. Set the following environment variables in the Test container and recreate it.
    Enter credentials locally, never in an issue or source control.
 4. Open the same HTTPS origin, log into Smart Washer as `washer` with your
-   application password, open **Diagnostics**, click **Authorize SmartHQ**, and sign in on GE's
-   own page. Discover and explicitly choose your actual household washer. Every browser
+   application password, and open **Settings**.
+   Click **Authorize SmartHQ** and sign in on GE's own page. Choose your actual
+   household washer from discovery. Every browser
    uses that server-persisted selection and authorization; your household
    does not need to sign in to SmartHQ individually. Live app access still
    requires the shared application login. Changing the washer or disconnecting
-   in Diagnostics affects everyone. Test and Production each have separate
+   in Settings affects everyone. Test and Production each have separate
    configuration and authorization.
 5. If authorization fails, verify the callback and developer API access.
    Disconnect removes local authorization, not GE's cloud token grant.
@@ -115,7 +118,7 @@ Exercise a real Test session before promotion to production.
 - `smart_washer/providers.py` — mock and official read-only SmartHQ adapters.
 - `smart_washer/household.py` — persistent, provider-scoped household washer selection.
 - `smart_washer/recordings.py` — persistent, state-driven SQLite machine-cycle history and monitoring.
-- `smart_washer/web/` — bundled responsive history and capability explorer.
+- `smart_washer/web/` — bundled responsive history and connection-only settings.
 - `tests/`, `scripts/` — tests and repo-owned verification commands.
 - `data/` — persistent private state, git-ignored.
 

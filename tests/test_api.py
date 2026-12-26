@@ -183,7 +183,7 @@ def test_oauth_state_bound_and_single_use(tmp_path):
         assert not provider.path.exists()
 
 
-def test_home_defaults_to_automatic_history_without_manual_controls(client):
+def test_home_is_history_and_connection_only_settings(client):
     from html.parser import HTMLParser
 
     class Layout(HTMLParser):
@@ -202,9 +202,20 @@ def test_home_defaults_to_automatic_history_without_manual_controls(client):
     layout = Layout()
     layout.feed(client.get("/").text)
     assert "hidden" not in layout.elements["recordings"]
-    assert "hidden" in layout.elements["diagnostics-view"]
-    assert set(layout.nav) == {"history", "diagnostics"}
+    assert "diagnostics-view" not in layout.elements
+    assert "explorer" not in layout.elements
+    assert "snapshot-export" not in layout.elements
+    assert "refresh" not in layout.elements
+    assert set(layout.nav) == {"history", "settings"}
     assert layout.nav["history"]["aria-current"] == "page"
+    assert "hidden" in layout.elements["settings-view"]
+    assert "hidden" in layout.elements["history-settings"]
+    assert "authorize" in layout.elements
+    assert "disconnect" in layout.elements
+    assert "device" in layout.elements
+    assert "devices" in layout.elements
+    assert "record-export" in layout.elements
+    assert "record-detail" in layout.elements
     assert "start-record" not in layout.elements
     assert "cycles-view" not in layout.elements
     assert "home-cards" not in layout.elements

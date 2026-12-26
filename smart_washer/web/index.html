@@ -12,7 +12,7 @@
 <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <symbol id="i-washer" viewBox="0 0 24 24"><rect x="3.5" y="2.5" width="17" height="19" rx="2"/><path d="M4 7h16M7 5h.1M10 5h.1"/><circle cx="12" cy="14" r="5"/><path d="M7.5 14c3-3 6 3 9 0"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.5 6.5M3 4v7h7m2-5v6l4 2"/></symbol>
-  <symbol id="i-diagnostics" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m6 15 4-5 4 4 4-7"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/><circle cx="12" cy="12" r="7"/></symbol>
 </svg>
 <main class="app-shell">
   <header class="washer-header">
@@ -30,7 +30,7 @@
         <h3 id="monitor-title">Automatic recording</h3>
         <p id="monitor-message" role="status">Checking recording status…</p>
         <p id="poll-info"></p>
-        <button id="history-diagnostics" type="button" class="secondary" hidden>Connect washer</button>
+        <button id="history-settings" type="button" class="secondary" hidden>Connect washer</button>
       </section>
       <div id="record-list" aria-label="Historical runs"></div>
       <section class="card" id="detail-card" hidden>
@@ -38,34 +38,23 @@
         <p id="record-meta"></p><div id="record-detail"></div>
       </section>
     </section>
-    <section id="diagnostics-view" class="view" hidden aria-labelledby="diagnostics-title">
-      <h2 id="diagnostics-title" class="view-heading">Diagnostics</h2>
-      <section class="card connection">
-        <div class="section-top"><div><h3>Connection</h3><p id="connection">Checking connection…</p></div><span class="pill">Read only</span></div>
-        <div class="actions"><button id="authorize" hidden>Authorize SmartHQ</button><button id="disconnect" hidden class="secondary">Disconnect</button><button id="devices" class="secondary">Discover devices</button></div>
-        <label for="device">Household washer</label>
-        <p>Choose once for everyone using this app.</p>
-        <div class="actions"><select id="device"><option value="">Select household washer</option></select><button id="refresh" disabled>Refresh snapshot</button></div>
-      </section>
-      <section id="explorer">
-        <div id="snapshot-summary" class="stats">
-          <div><span>Services</span><strong id="service-count">—</strong></div>
-          <div><span>Raw fields</span><strong id="field-count">—</strong></div>
-          <div><span>Verified writable</span><strong>0</strong></div>
+    <section id="settings-view" class="view" hidden aria-labelledby="settings-title">
+      <h2 id="settings-title" class="view-heading">Settings</h2>
+      <section class="connection" aria-labelledby="connection-title">
+        <h3 id="connection-title">Washer connection</h3>
+        <p id="connection" role="status">Checking connection…</p>
+        <div class="actions"><button id="authorize" hidden>Authorize SmartHQ</button><button id="disconnect" hidden class="secondary">Disconnect</button></div>
+        <div id="selection-controls" hidden>
+          <label for="device">Household washer</label>
+          <div class="actions"><select id="device"><option value="">Select household washer</option></select><button id="devices" class="secondary">Discover devices</button></div>
         </div>
-        <section class="card">
-          <div class="section-top"><div><h3>Device snapshot</h3><p id="freshness">Select an appliance to see all available data.</p></div><button id="snapshot-export" disabled class="secondary">Export JSON</button></div>
-          <label for="filter">Filter field names or values</label><input id="filter" type="search" placeholder="e.g. remaining, cycle, door, temperature">
-          <div id="fields"></div>
-          <details><summary>Raw snapshot</summary><pre id="raw">No snapshot loaded.</pre></details>
-        </section>
       </section>
     </section>
     <div id="notice" role="status" aria-live="polite" hidden></div>
   </div>
   <nav class="bottom-nav" aria-label="Main navigation">
     <button type="button" data-view="history" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></button>
-    <button type="button" data-view="diagnostics"><svg class="icon" aria-hidden="true"><use href="#i-diagnostics"/></svg><span>Diagnostics</span></button>
+    <button type="button" data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
   </nav>
 </main>
 </body>

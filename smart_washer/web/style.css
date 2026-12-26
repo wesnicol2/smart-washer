@@ -12,8 +12,7 @@ body { margin: 0; min-width: 280px; min-height: 100vh; min-height: 100dvh; backg
 [hidden] { display: none !important; }
 .icon-definitions { position: absolute; height: 0; width: 0; overflow: hidden; }
 .icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-/* The page is the app surface, not an enclosing card. Reserve space for the
-   fixed dock on every view, including long diagnostics and short pages. */
+/* The page is the app surface; the two-tab dock stays at the viewport edge. */
 .app-shell {
   width: 100%; max-width: var(--content-width); margin: 0 auto;
   padding: 0 20px calc(var(--dock-height) + env(safe-area-inset-bottom, 0px) + 20px);
@@ -33,11 +32,11 @@ h1, h2, h3, p { margin: 0 0 .6rem; }
 h2 { font-size: 1.22rem; font-weight: 700; letter-spacing: -.02em; }
 h3 { font-size: 1.05rem; }
 p { color: var(--muted); font-size: .9rem; line-height: 1.5; }
-button, select, input { font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: .6rem .75rem; background: var(--raised); color: var(--text); min-height: 42px; }
+button, select { font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: .6rem .75rem; background: var(--raised); color: var(--text); min-height: 42px; }
 button { background: var(--accent); color: var(--accent-text); border-color: transparent; cursor: pointer; font-weight: 620; }
 button.secondary { background: var(--surface); border: 1px solid var(--line); color: var(--text); }
 button:disabled { cursor: not-allowed; opacity: .58; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 /* A viewport-anchored navigation dock, independent of document height. */
 .bottom-nav {
   position: fixed; inset: auto 0 0; z-index: 10;
@@ -57,20 +56,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .card { background: var(--raised); border: 1px solid var(--line); border-radius: 15px; padding: 1rem; margin-bottom: 12px; }
 .view-heading { margin-bottom: 14px; }
 label { display: block; font-weight: 600; font-size: .86rem; margin: .85rem 0 .35rem; }
-select, input { max-width: 100%; flex: 1; min-width: 0; }
-input { width: 100%; background: var(--surface); }
+select { max-width: 100%; flex: 1; min-width: 0; }
 #notice { margin: 0 0 16px; font-size: .86rem; color: var(--muted); overflow-wrap: anywhere; }
 #notice.error { color: var(--error); }
-.stats { display: grid; grid-template-columns: repeat(3,1fr); gap: .6rem; margin-bottom: 1rem; }
-.stats > div { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: .75rem; }
-.stats span { display: block; color: var(--muted); font-size: .76rem; }
-.stats strong { display: block; font-size: 1.5rem; margin-top: .25rem; }
 details { border: 1px solid var(--line); border-radius: 8px; padding: .7rem; margin: .65rem 0; }
 summary { cursor: pointer; overflow-wrap: anywhere; font-weight: 650; }
-table { width: 100%; border-collapse: collapse; font-size: .8rem; table-layout: fixed; margin-top: .5rem; }
-td, th { text-align: left; border-bottom: 1px solid var(--line); padding: .5rem .35rem; overflow-wrap: anywhere; vertical-align: top; }
-th { color: var(--muted); }
-td:first-child { width: 48%; font-family: ui-monospace, monospace; }
+.connection { margin: 0 0 1rem; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40rem; overflow: auto; background: var(--bg); padding: .8rem; border-radius: 8px; font-size: .8rem; }
 .monitor { padding: 0 0 1rem; }
 .monitor p { margin: .3rem 0; }
@@ -88,8 +79,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40rem; overflo
   .app-shell { padding-inline: 28px; }
   .washer-header { padding: 28px 0 20px; }
   .washer-name h1 { font-size: 1.7rem; }
-  .bottom-nav { padding-inline: max(8px, calc((100% - var(--content-width) + 56px) / 2)); }
-  .bottom-nav button { font-size: .85rem; }
 }
 @media (max-width: 380px) {
   .app-shell { padding-inline: 14px; }
@@ -97,5 +86,4 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40rem; overflo
   .washer-name h1 { font-size: 1.25rem; }
   .washer-icon { width: 28px; height: 28px; }
   .pill { font-size: .67rem; }
-  .bottom-nav button { font-size: .69rem; }
 }
