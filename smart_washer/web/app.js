@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const state = {status:null, snapshot:null, sessions:[], device:"", washer:null, session:"", view:null, devicesLoaded:false, selecting:false, selectionEpoch:0, recordEpoch:0, detailEpoch:0, recordListKey:null};
+const state = {status:null, sessions:[], device:"", washer:null, session:"", view:null, discoveryAttempted:false, discovering:false, selecting:false, selectionEpoch:0, recordEpoch:0, detailEpoch:0, recordListKey:null};
 function node(tag, text, cls) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -17,7 +17,6 @@ async function api(path, method="GET", body) {
   return data;
 }
 async function run(fn){try{await fn();}catch(e){notice(e.message,true);}}
-const devicePath=()=>"/api/devices/"+encodeURIComponent(state.device);
 const recordingPath=id=>"/api/recordings/"+encodeURIComponent(id);
 function display(value){return JSON.stringify(value);}
 function flatten(value,path="",out=[]){
@@ -26,43 +25,11 @@ function flatten(value,path="",out=[]){
   }else out.push([path||"(root)",display(value)]);
   return out;
 }
-function group(title, obj, filter, parent){
-  const all=flatten(obj), fields=all.filter(([k,v])=>(k+" "+v).toLowerCase().includes(filter));
-  if(!fields.length)return;
-  const d=node("details");d.open=true;d.append(node("summary",title+" · "+fields.length+" fields"));
-  const table=node("table"), head=node("tr");head.append(node("th","Field"),node("th","Reported value"));table.append(head);
-  for(const [key,val] of fields){const tr=node("tr");tr.append(node("td",key),node("td",val));table.append(tr);}
-  d.append(table);parent.append(d);
-}
-function renderSnapshot(){
-  const parent=$("fields");parent.replaceChildren();
-  if(!state.snapshot)return;
-  const snap=state.snapshot, raw=snap.raw, filter=$("filter").value.toLowerCase();
-  $("freshness").textContent="Received "+new Date(snap.receivedAt).toLocaleString()+" · "+snap.source+" · Source timestamps shown below";
-  $("service-count").textContent=snap.capabilities.serviceCount;
-  $("field-count").textContent=flatten(raw).length;
-  $("raw").textContent=JSON.stringify(raw,null,2);
-  const {services,...metadata}=raw;
-  group("Device metadata",metadata,filter,parent);
-  if(Array.isArray(services)){
-    for(const [i,svc] of services.entries()){
-      const title=(svc?.serviceType||"Unknown service")+" · "+(svc?.serviceId||i);
-      group(title,svc,filter,parent);
-    }
-  }else if(services!==undefined)group("Services (unrecognized shape)",services,filter,parent);
-  if(snap.capabilities.commandAdvertisements.length){
-    const p=node("p","Supported commands are API advertisements only. No command has been verified or enabled.");
-    parent.prepend(p);
-  }
-  if(!parent.children.length)parent.append(node("p","No matching fields."));
-  $("snapshot-export").disabled=false;
-}
 function washerLabel(washer){
   return [washer.name||"Washer",washer.model].filter(Boolean).join(" · ");
 }
 function applyWasher(washer){
   const next=washer&&state.status?.connected.connected?washer.deviceId:"";
-  if(state.device!==next){state.snapshot=null;clearSnapshot();}
   state.device=next;state.washer=washer;
   const select=$("device");
   if(next&&!Array.from(select.options).some(o=>o.value===next)){
@@ -70,7 +37,9 @@ function applyWasher(washer){
   }
   select.value=next;
   $("washer-model").textContent=washer?(washer.model||washer.name):state.status?.targetModel||"GFW510SCN2WW";
-  updateSelection();
+  if(state.status?.source!=="mock")$("source").textContent=next?"Read only":state.status?.connected.connected?"Select washer":"Not connected";
+  $("history-settings").hidden=Boolean(next);
+  $("history-settings").textContent=state.status?.connected.connected?"Select washer":"Connect washer";
 }
 async function getStatus(){
   if(state.selecting)return;
@@ -86,52 +55,55 @@ async function getStatus(){
   }
   // Do not let an in-flight status response undo a new explicit selection.
   if(state.selecting||epoch!==state.selectionEpoch)return;
+  const wasConnected=state.status?.connected.connected, hadWasher=Boolean(state.device);
+  if(wasConnected!==s.connected.connected){
+    state.discoveryAttempted=false;
+    $("device").replaceChildren(node("option","Select household washer"));
+    $("device").firstChild.value="";
+  }
   state.status=s;
   $("source").textContent=s.source==="mock"?"Mock mode":s.connected.connected?"Select washer":"Not connected";
   $("connection").textContent=s.connected.message;
   $("authorize").hidden=s.source==="mock"||!s.connected.configured;
   $("authorize").textContent=s.connected.connected?"Reauthorize SmartHQ":"Authorize SmartHQ";
   $("disconnect").hidden=s.source==="mock"||!s.connected.connected;
+  $("selection-controls").hidden=!s.connected.connected;
   renderMonitor(s);
   applyWasher(s.washer);
+  if(hadWasher&&!state.device)state.discoveryAttempted=false;
+  if(!hadWasher&&state.device&&wasConnected!==undefined)notice("");
+  if(state.view==="settings"&&s.connected.connected&&!state.discoveryAttempted&&!state.discovering){
+    await discover();
+  }
 }
 async function discover(){
-  if(state.selecting)return;
-  const epoch=state.selectionEpoch,data=await api("/api/devices");
-  if(state.selecting||epoch!==state.selectionEpoch)return;
-  state.devicesLoaded=true;const select=$("device");
-  select.replaceChildren(node("option","Select household washer"));select.firstChild.value="";
-  const entries=data.devices.filter(d=>typeof d.deviceId==="string");
-  for(const d of entries){
-    const option=node("option",[d.deviceName||d.nickname||d.deviceType||"Washer",d.modelNumber||d.model].filter(Boolean).join(" · "));
-    option.value=d.deviceId;select.append(option);
-  }
-  applyWasher(data.washer);
-  if(data.washer&&!entries.some(d=>d.deviceId===data.washer.deviceId)){
-    notice("The saved household washer was not returned by SmartHQ. Verify the account or intentionally select a different washer.",true);
-  }else if(state.device){
-    if(!state.snapshot)await refresh();
-  }else{
-    notice(entries.length+" washer(s) returned. Select the household washer once.");
-  }
-}
-function clearSnapshot(){ $("fields").replaceChildren(); $("raw").textContent="No snapshot loaded."; $("freshness").textContent="Select an appliance to see all available data."; $("field-count").textContent="—"; $("service-count").textContent="—"; $("snapshot-export").disabled=true; }
-async function refresh(){
-  const id=state.device;if(!id)return;const result=await api(devicePath());
-  if(state.device!==id)return;state.snapshot=result;renderSnapshot();notice("Snapshot refreshed. No archive created.");
+  if(state.selecting||state.discovering||!state.status?.connected.connected)return;
+  state.discoveryAttempted=true;state.discovering=true;$("devices").disabled=true;
+  const epoch=state.selectionEpoch;
+  try{
+    const data=await api("/api/devices");
+    if(state.selecting||epoch!==state.selectionEpoch||!state.status?.connected.connected)return;
+    const select=$("device");
+    select.replaceChildren(node("option","Select household washer"));select.firstChild.value="";
+    const entries=data.devices.filter(d=>typeof d.deviceId==="string");
+    for(const d of entries){
+      const option=node("option",[d.deviceName||d.nickname||d.deviceType||"Washer",d.modelNumber||d.model].filter(Boolean).join(" · "));
+      option.value=d.deviceId;select.append(option);
+    }
+    applyWasher(data.washer);
+    if(data.washer&&!entries.some(d=>d.deviceId===data.washer.deviceId)){
+      notice("The saved household washer was not returned by SmartHQ. Verify the account or intentionally select a different washer.",true);
+    }else if(!state.device){
+      notice(entries.length?"Select the household washer once.":"No washers returned by SmartHQ.",!entries.length);
+    }
+  }finally{state.discovering=false;$("devices").disabled=false;}
 }
 function renderMonitor(s){
   const monitor=s.monitor;
   $("monitor-message").textContent=monitor?.message||"Recording status unavailable.";
-  const checked=monitor?.lastCheckedAt?" · Last check "+dateTime(monitor.lastCheckedAt):"";
-  $("poll-info").textContent="Server checks every "+s.pollSeconds+" seconds. Saves data only during a detected cycle."+checked;
+  $("poll-info").textContent=monitor?.lastCheckedAt?"Last check "+dateTime(monitor.lastCheckedAt):"";
 }
-function updateSelection(){
-  $("refresh").disabled=!state.device;
-  $("history-diagnostics").hidden=Boolean(state.device);
-  if(state.status && state.status.source!=="mock")$("source").textContent=state.device?"Read only":state.status.connected.connected?"Select washer":"Not connected";
-}
-const views={history:"recordings",diagnostics:"diagnostics-view"};
+const views={history:"recordings",settings:"settings-view"};
 function routeFromLocation(){const name=location.hash.slice(1);return Object.hasOwn(views,name)?name:"history";}
 function showView(name){
   if(!Object.hasOwn(views,name)||state.view===name)return;
@@ -141,7 +113,7 @@ function showView(name){
     if(b.dataset.view===name)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
   }
   if(name==="history")run(loadRecords);
-  if(name==="diagnostics"&&state.status?.connected.connected&&!state.devicesLoaded)run(discover);
+  if(name==="settings"&&state.status?.connected.connected&&!state.discoveryAttempted)run(discover);
 }
 function navigate(name){
   if(state.view!==name)history.pushState(null,"",name==="history"?"/":"/#"+name);
@@ -150,7 +122,7 @@ function navigate(name){
 for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>navigate(b.dataset.view);
 window.addEventListener("popstate",()=>showView(routeFromLocation()));
 window.addEventListener("hashchange",()=>showView(routeFromLocation()));
-$("history-diagnostics").onclick=()=>navigate("diagnostics");
+$("history-settings").onclick=()=>navigate("settings");
 function action(label,fn){const b=node("button",label,"secondary");b.addEventListener("click",()=>run(fn));return b;}
 function dateTime(value){
   const timestamp=Date.parse(value);
@@ -252,30 +224,28 @@ $("device").onchange=()=>run(async()=>{
     applyWasher(result.washer);
   }catch(error){select.value=state.device;throw error;}
   finally{state.selecting=false;select.disabled=false;}
-  await refresh();
+  await getStatus();
+  notice("Household washer selected.");
 });
-$("refresh").onclick=()=>run(refresh);
 $("authorize").onclick=()=>run(async()=>{if(state.status?.connected.connected&&!confirm("Reauthorize the shared SmartHQ connection for everyone?"))return;const d=await api("/api/auth/begin","POST");location.assign(d.url);});
 $("disconnect").onclick=()=>run(async()=>{
   if(!confirm("Disconnect the shared washer for everyone?"))return;
   state.selectionEpoch++;state.selecting=true;
   try{await api("/api/auth/disconnect","POST");}finally{state.selecting=false;}
-  state.devicesLoaded=false;
+  state.discoveryAttempted=false;
   $("device").replaceChildren(node("option","Select household washer"));$("device").firstChild.value="";
   await getStatus();notice("Household washer disconnected.");
 });
-$("snapshot-export").onclick=()=>location.assign(devicePath()+"/export");
-$("filter").oninput=renderSnapshot;
 
 $("reload-records").onclick=()=>run(async()=>{await getStatus();await loadRecords();if(state.session)await loadDetails();});
 $("record-export").onclick=()=>{if(state.session)location.assign(recordingPath(state.session)+"/export");};
 document.addEventListener("DOMContentLoaded",()=>{
   const auth=new URLSearchParams(location.search).get("auth");
-  if(auth)history.replaceState(null,"","/#diagnostics");
+  if(auth)history.replaceState(null,"","/#settings");
+  else if(location.hash&&!Object.hasOwn(views,location.hash.slice(1)))history.replaceState(null,"","/");
   showView(routeFromLocation());
   run(async()=>{
     await getStatus();
-    if(state.view==="diagnostics"&&state.status.connected.connected&&!state.devicesLoaded)await discover();
     if(auth)notice(auth==="success"?"Authorization stored.":"Authorization failed; check callback configuration and try again.",auth!=="success");
   });
 });

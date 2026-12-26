@@ -102,10 +102,16 @@ interface. Do not add features without discussing and receiving approval.
   to avoid introducing a second build pipeline before discovering device
   capabilities. React/TypeScript from the original plan is deferred, not
   necessary for this small initial explorer.
-- History is the default view, with Diagnostics for connection and raw snapshot
-  exploration. The old browser-only draft recipes, disabled Start buttons
-  and manual recording controls are removed, rather than hidden. No placeholder
-  functionality. Future recipe UI needs separate owner approval.
+- History is the default screen with only one other tab, Settings. At the
+  owner's request the Diagnostics page and raw snapshot explorer UI are
+  removed, not hidden behind another page. Settings contains only essential
+  shared connection setup and recovery; History provides a link when setup
+  is needed. Existing raw historical observations, exports and read-only
+  snapshot endpoints are unchanged; normal browsing makes no standalone
+  device snapshot requests.
+  The old browser-only draft recipes, disabled Start buttons and manual
+  recording controls remain removed. No placeholder functionality. Future
+  recipe UI needs separate owner approval.
 - Official SmartHQ documented v2 Digital Twin first. Fixed HTTPS API and
   authorization origins, no generic HTTP proxy or command API. Unknown fields
   are preserved, fixture values synthetic. Service tuple, config, state and
