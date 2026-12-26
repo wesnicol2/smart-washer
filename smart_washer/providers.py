@@ -65,6 +65,10 @@ def redact(value, *, export=False):
                 "ssid",
                 "wifissid",
                 "accountid",
+                "updid",
+                "adapterid",
+                "gatewayid",
+                "serviceid",
             }
             result[key] = (
                 "[redacted]"
@@ -125,12 +129,16 @@ class MockProvider:
             "services": [
                 {
                     "serviceType": "cloud.smarthq.service.laundry.state.v1",
-                    "serviceDeviceType": "washer",
-                    "domainType": "laundry",
+                    "serviceDeviceType": "cloud.smarthq.device.washer",
+                    "domainType": "cloud.smarthq.domain.laundry",
                     "serviceId": "demo-state",
                     "lastSyncTime": now(),
                     "lastStateTime": now(),
-                    "state": {"runState": "idle", "remainingMinutes": 0, "doorLocked": False},
+                    "state": {
+                        "cycle": "cloud.smarthq.type.laundry.cycle.normal",
+                        "runStatus": "cloud.smarthq.type.runstatus.idle",
+                        "timeRemaining": 0,
+                    },
                     "config": {"sampleModes": ["normal", "delicates"]},
                     "supportedCommands": [],
                 },

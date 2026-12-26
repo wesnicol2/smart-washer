@@ -78,15 +78,18 @@ def create_app(
                 os.getenv("SMART_WASHER_CLIENT_SECRET", ""),
                 redirect,
             )
-    recorder = Recorder(data, provider, interval)
     household = HouseholdWasher(data, provider)
+    recorder = Recorder(data, provider, household, interval)
     states: dict[str, float] = {}
     state_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
-        yield
-        recorder.close()
+        recorder.start()
+        try:
+            yield
+        finally:
+            recorder.close()
 
     app = FastAPI(
         title="Smart Washer",
@@ -173,14 +176,13 @@ def create_app(
             "pollSeconds": interval,
             "targetModel": "GFW510SCN2WW",
             "washer": household.get(),
+            "monitor": recorder.status(),
         }
 
     @app.post("/api/auth/begin")
     def auth_begin():
         if not isinstance(provider, SmartHQProvider):
             raise HTTPException(409, "Live mode only.")
-        if recorder.active:
-            raise HTTPException(409, "Stop discovery before reauthorizing.")
         state = secrets.token_urlsafe(32)
         url = provider.auth_url(state)
         with state_lock:
@@ -214,12 +216,12 @@ def create_app(
             code = request.query_params.get("code")
             if code and not request.query_params.get("error"):
                 with recorder.lock:
-                    if not recorder.active:
-                        try:
-                            provider.authorize(code)
-                            ok = True
-                        except ProviderError:
-                            pass
+                    try:
+                        provider.authorize(code)
+                        recorder.authorization_changed()
+                        ok = True
+                    except ProviderError:
+                        pass
         response = RedirectResponse("/?auth=" + ("success" if ok else "failed"), status_code=303)
         response.delete_cookie(
             "washer_oauth_state", path="/auth/callback", secure=True, httponly=True, samesite="lax"
@@ -231,8 +233,7 @@ def create_app(
         if not isinstance(provider, SmartHQProvider):
             raise HTTPException(409, "Live mode only.")
         with recorder.lock:
-            if recorder.active:
-                raise HTTPException(409, "Stop discovery before disconnecting.")
+            recorder.interrupt("SmartHQ disconnected")
             with state_lock:
                 states.clear()
             provider.disconnect()
@@ -253,11 +254,11 @@ def create_app(
         # SmartHQ account. Never replace it automatically with another device.
         with recorder.lock:
             current = household.get()
-            if recorder.active and (not current or current["deviceId"] != selection.device_id):
-                raise HTTPException(409, "Stop discovery before changing the household washer.")
             candidates = provider.devices()
             for candidate in candidates:
                 if candidate.get("deviceId") == selection.device_id and washer_candidate(candidate):
+                    if not current or current["deviceId"] != selection.device_id:
+                        recorder.interrupt("Household washer changed")
                     return {"washer": household.select(candidate)}
             raise HTTPException(404, "Washer not found in the connected account.")
 
@@ -289,12 +290,6 @@ def create_app(
     def recordings():
         return {"recordings": recorder.list()}
 
-    @app.post("/api/recordings", status_code=201)
-    def start_recording(selection: DeviceSelection):
-        with recorder.lock:
-            require_selected(selection.device_id)
-            return {"id": recorder.start(selection.device_id), "status": "recording"}
-
     @app.get("/api/recordings/{session_id}")
     def recording(session_id: str):
         return recorder.details(session_id)
@@ -305,10 +300,6 @@ def create_app(
         return JSONResponse(
             value, headers={"Content-Disposition": 'attachment; filename="washer-discovery.json"'}
         )
-
-    @app.post("/api/recordings/{session_id}/stop")
-    def stop_recording(session_id: str):
-        return recorder.stop(session_id)
 
     @app.delete("/api/recordings/{session_id}")
     def delete_recording(session_id: str):

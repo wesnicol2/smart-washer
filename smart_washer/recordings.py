@@ -1,39 +1,104 @@
-"""Explicit, bounded local discovery sessions; no idle telemetry storage."""
+"""Persist observed machine cycles, never idle snapshots."""
 
 from __future__ import annotations
 
 import json
 import logging
+import shutil
 import sqlite3
 import threading
-import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 
+from smart_washer.household import HouseholdWasher
 from smart_washer.providers import Provider, ProviderError, now, snapshot
 
-MAX_SECONDS = 60 * 60
-MAX_SAMPLES = 250
-MAX_SESSION_BYTES = 10 * 1024 * 1024
-MAX_STORED_BYTES = 100 * 1024 * 1024
-MAX_SESSIONS = 200
 LOG = logging.getLogger(__name__)
+DISK_RESERVE = 100 * 1024 * 1024
+RUNNING = {"active", "paused"}
+NOT_RUNNING = {"idle", "standby", "delayed", "endofcycle"}
+FAILED = {"fault", "error", "aborted", "canceled", "cancelled"}
 
 
 class RecordingError(Exception):
     pass
 
 
+def parsed_time(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.astimezone(UTC) if stamp.tzinfo is not None else None
+    except (ValueError, TypeError):
+        return None
+
+
+def enum(value, prefix):
+    if isinstance(value, str) and value.startswith(prefix):
+        return value.removeprefix(prefix)
+    return None
+
+
+def machine_state(value):
+    """Only the observed washer laundry service drives lifecycle decisions."""
+    raw = value.get("raw", {})
+    if str(raw.get("presence", "")).upper() != "ONLINE":
+        return None
+    services = raw.get("services")
+    if not isinstance(services, list):
+        return None
+    candidates = [
+        svc
+        for svc in services
+        if isinstance(svc, dict)
+        and svc.get("serviceType") == "cloud.smarthq.service.laundry.state.v1"
+        and svc.get("domainType") == "cloud.smarthq.domain.laundry"
+        and svc.get("serviceDeviceType") == "cloud.smarthq.device.washer"
+    ]
+    if len(candidates) != 1:
+        return None
+    svc = candidates[0]
+    state = svc.get("state")
+    if not isinstance(state, dict):
+        return None
+    cycle = enum(state.get("cycle"), "cloud.smarthq.type.laundry.cycle.")
+    status = enum(state.get("runStatus"), "cloud.smarthq.type.runstatus.")
+    stamp = parsed_time(svc.get("lastStateTime"))
+    received = parsed_time(value.get("receivedAt"))
+    if (
+        status not in RUNNING | NOT_RUNNING | FAILED
+        or (status in RUNNING and (not cycle or cycle == "invalid"))
+        or stamp is None
+        or received is None
+        or (stamp - received).total_seconds() > 30
+    ):
+        return None
+    return cycle or "invalid", status, stamp, received
+
+
 class Recorder:
-    def __init__(self, directory: Path, provider: Provider, interval: int = 20):
+    def __init__(
+        self, directory: Path, provider: Provider, household: HouseholdWasher, interval: int = 20
+    ):
         self.path = directory / "recordings.sqlite3"
         self.provider = provider
+        self.household = household
         self.interval = max(5, interval)
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.active: str | None = None
+        self.observed = None
+        self.device_id = None
+        self.suppressed = False
+        self.monitor = {
+            "state": "waiting",
+            "message": "Waiting for the household washer.",
+            "lastCheckedAt": None,
+            "runStatus": None,
+            "activeRecordingId": None,
+        }
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -47,12 +112,48 @@ class Recorder:
                 );
                 CREATE INDEX IF NOT EXISTS samples_session ON samples(session_id);
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+            for name, definition in (
+                ("origin", "TEXT NOT NULL DEFAULT 'legacy'"),
+                ("cycle", "TEXT"),
+                ("start_known", "INTEGER"),
+                ("reason", "TEXT"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
             db.execute(
-                """UPDATE sessions SET status='interrupted', ended_at=?
-                          WHERE status='recording'""",
+                """UPDATE sessions SET status='interrupted', ended_at=?,
+                   reason='Legacy manual recording interrupted by restart'
+                   WHERE status='recording' AND origin='legacy'""",
                 (now(),),
             )
+            selected = household.get()
+            # Only resume the selected washer from this provider; preserve other history.
+            rows = db.execute(
+                """SELECT * FROM sessions WHERE status='recording' AND origin='automatic'
+                   AND source=? ORDER BY started_at DESC""",
+                (provider.source,),
+            ).fetchall()
+            for row in rows:
+                if self.active is None and selected and row["device_id"] == selected["deviceId"]:
+                    self.active = row["id"]
+                    self.device_id = row["device_id"]
+                    last = db.execute(
+                        """SELECT payload FROM samples WHERE session_id=? AND kind!='error'
+                           ORDER BY id DESC LIMIT 1""",
+                        (self.active,),
+                    ).fetchone()
+                    if last:
+                        self.observed = machine_state(json.loads(last["payload"]))
+                else:
+                    db.execute(
+                        """UPDATE sessions SET status='interrupted',ended_at=(
+                           SELECT max(received_at) FROM samples WHERE session_id=sessions.id),
+                           reason='Monitoring configuration changed' WHERE id=?""",
+                        (row["id"],),
+                    )
         self.path.chmod(0o600)
+        self.restart_gap = bool(self.active)
 
     @contextmanager
     def db(self):
@@ -65,6 +166,17 @@ class Recorder:
                 yield connection
         finally:
             connection.close()
+
+    def status(self):
+        return {**self.monitor, "activeRecordingId": self.active}
+
+    def _status(self, state, message, run_status=None):
+        self.monitor = {
+            "state": state,
+            "message": message,
+            "lastCheckedAt": now(),
+            "runStatus": run_status,
+        }
 
     def list(self):
         with self.db() as db:
@@ -97,108 +209,195 @@ class Recorder:
             "samples": samples,
         }
 
-    def _append(self, session_id, kind, payload):
+    def _space(self, size=0):
+        if shutil.disk_usage(self.path.parent).free < DISK_RESERVE + size * 2:
+            raise RecordingError("Insufficient disk space; history capture paused.")
+
+    def _insert(self, db, session_id, kind, payload):
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-        size = len(encoded.encode())
+        self._space(len(encoded.encode()))
+        db.execute(
+            "INSERT INTO samples(session_id,received_at,kind,payload) VALUES (?,?,?,?)",
+            (session_id, payload.get("receivedAt", now()), kind, encoded),
+        )
+
+    def _append(self, kind, payload):
         with self.db() as db:
-            session_count, session_size = db.execute(
-                "SELECT count(*),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM samples WHERE session_id=?",
-                (session_id,),
-            ).fetchone()
-            total_size = db.execute(
-                "SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) FROM samples"
-            ).fetchone()[0]
-            if (
-                session_count >= MAX_SAMPLES
-                or session_size + size > MAX_SESSION_BYTES
-                or total_size + size > MAX_STORED_BYTES
-            ):
-                raise RecordingError("Recording storage limit reached.")
+            self._insert(db, self.active, kind, payload)
+
+    def _gap(self, message):
+        if self.active:
+            self._append("error", {"error": message})
+
+    def _begin(self, device_id, cycle, stamp, received, known, payload):
+        session_id = uuid.uuid4().hex
+        with self.db() as db:
+            self._space()
             db.execute(
-                "INSERT INTO samples(session_id,received_at,kind,payload) VALUES (?,?,?,?)",
-                (session_id, now(), kind, encoded),
+                """INSERT INTO sessions
+                   (id,device_id,source,started_at,status,origin,cycle,start_known)
+                   VALUES (?,?,?,?,'recording','automatic',?,?)""",
+                (
+                    session_id,
+                    device_id,
+                    self.provider.source,
+                    (stamp if known else received).isoformat(),
+                    cycle,
+                    int(known),
+                ),
             )
+            self._insert(db, session_id, "initial", payload)
+        self.active = session_id
 
-    def _capture(self, session_id, device_id, kind):
-        try:
-            value = snapshot(self.provider, device_id)
-        except ProviderError as error:
-            self._append(session_id, "error", {"attempt": kind, "error": str(error)})
-            return False
-        self._append(session_id, kind, value)
-        return True
+    def _finish(self, status, reason, stamp=None, payload=None):
+        if not self.active:
+            return
+        with self.db() as db:
+            if payload is not None:
+                self._insert(db, self.active, "final", payload)
+            db.execute(
+                """UPDATE sessions SET status=?, ended_at=COALESCE(?,(
+                   SELECT max(received_at) FROM samples WHERE session_id=sessions.id)),
+                   reason=? WHERE id=?""",
+                (status, stamp.isoformat() if stamp else None, reason, self.active),
+            )
+        self.active = None
 
-    def start(self, device_id):
+    def interrupt(self, reason):
+        """Explicit configuration changes never combine separate appliances."""
         with self.lock:
-            if self.active:
-                raise RecordingError("A discovery session is already running.")
-            with self.db() as db:
-                if db.execute("SELECT count(*) FROM sessions").fetchone()[0] >= MAX_SESSIONS:
-                    raise RecordingError(
-                        "Delete or export older recordings before starting another."
-                    )
-            # Explicit device verification occurs before accepting a recording.
-            selected = snapshot(self.provider, device_id)
-            session_id = uuid.uuid4().hex
-            with self.db() as db:
-                db.execute(
-                    "INSERT INTO sessions VALUES (?,?,?,?,NULL,'recording')",
-                    (session_id, device_id, self.provider.source, now()),
-                )
+            self._finish("interrupted", reason)
+            self.observed = None
+            self.device_id = None
+            self.suppressed = False
+            self.restart_gap = False
+
+    def authorization_changed(self):
+        with self.lock:
             try:
-                self._append(session_id, "initial", selected)
-            except RecordingError:
-                self._finish(session_id, "limit_reached")
-                raise
-            self.active = session_id
-            self.stop_event.clear()
-            self.thread = threading.Thread(
-                target=self._run, args=(session_id, device_id), daemon=True
-            )
-            self.thread.start()
-            return session_id
+                self._gap("SmartHQ authorization changed; observations may be missing.")
+            except (RecordingError, sqlite3.Error, OSError):
+                self._status("storage_unavailable", "Unable to save monitoring gap.")
 
-    def _finish(self, session_id, status):
-        with self.db() as db:
-            db.execute(
-                "UPDATE sessions SET status=?,ended_at=? WHERE id=?", (status, now(), session_id)
-            )
+    def _unavailable(self, message):
+        self._gap(message)
+        self._status("unavailable", message)
 
-    def _run(self, session_id, device_id):
-        deadline = time.monotonic() + MAX_SECONDS
-        status = "completed"
-        try:
-            while time.monotonic() < deadline:
-                if self.stop_event.wait(min(self.interval, max(0, deadline - time.monotonic()))):
-                    break
-                if time.monotonic() < deadline:
-                    self._capture(session_id, device_id, "poll")
-            else:
-                status = "duration_limit"
-            if not self._capture(session_id, device_id, "final"):
-                status = "final_snapshot_failed"
-        except RecordingError:
-            status = "limit_reached"
-        except Exception:
-            # Unexpected errors may contain upstream data; do not log exception text.
-            LOG.error("Discovery recorder stopped after an internal error.")
-            status = "error"
-        finally:
-            with self.lock:
-                self._finish(session_id, status)
-                self.active = None
-
-    def stop(self, session_id):
+    def poll_once(self):
         with self.lock:
-            if self.active != session_id:
-                raise RecordingError("This session is not currently recording.")
-            self.stop_event.set()
-        return {"id": session_id, "status": "stopping"}
+            try:
+                self._poll()
+            except (RecordingError, sqlite3.Error, OSError):
+                # Never delete historical data or open a new partial run every poll.
+                self.suppressed = True
+                with suppress(sqlite3.Error, OSError):
+                    self._finish("uncertain", "Recording storage unavailable")
+                self._status(
+                    "storage_unavailable", "History storage unavailable; check free space."
+                )
+            except Exception:
+                LOG.error("Automatic cycle monitor encountered an internal error.")
+                try:
+                    self._unavailable("Monitoring error; observations may be missing.")
+                except (RecordingError, sqlite3.Error, OSError):
+                    self._status("storage_unavailable", "Unable to save monitoring gap.")
+
+    def _poll(self):
+        selected = self.household.get()
+        device_id = selected["deviceId"] if selected else None
+        if device_id != self.device_id:
+            self.interrupt("Household washer changed")
+            self.device_id = device_id
+        if self.restart_gap:
+            self._gap("Monitor restarted; observations may be missing.")
+            self.restart_gap = False
+        if not device_id or not self.provider.status().get("connected"):
+            self._status("waiting", "Connect and select the household washer.")
+            if self.active:
+                self._gap("SmartHQ connection unavailable.")
+            return
+        try:
+            payload = snapshot(self.provider, device_id)
+        except ProviderError:
+            self._unavailable("SmartHQ read failed; observations may be missing.")
+            return
+        observed = machine_state(payload)
+        if observed is None:
+            self._unavailable("Washer offline or laundry state unavailable.")
+            return
+        cycle, status, stamp, received = observed
+        prev = self.observed
+        if prev and (stamp < prev[2] or (stamp == prev[2] and (cycle, status) != prev[:2])):
+            self._unavailable("Out-of-order washer state; observations may be missing.")
+            return
+        self.observed = observed
+        if (
+            self.active
+            and prev
+            and (received - prev[3]).total_seconds() > max(60, 3 * self.interval)
+        ):
+            self._gap("Observation gap between successful snapshots.")
+        if self.suppressed:
+            if status in NOT_RUNNING | FAILED:
+                self.suppressed = False
+            else:
+                self._status("storage_unavailable", "Current cycle was not fully recorded.", status)
+                return
+        if self.active:
+            with self.db() as db:
+                row = db.execute("SELECT cycle FROM sessions WHERE id=?", (self.active,)).fetchone()
+            if row["cycle"] != cycle and cycle != "invalid":
+                self._finish("uncertain", "Cycle changed before completion was observed")
+            elif status == "endofcycle" and row["cycle"] == cycle:
+                self._finish("completed", None, stamp, payload)
+                self._status("monitoring", "Wash completed. Watching for the next cycle.", status)
+                return
+            elif status in FAILED:
+                self._finish("failed", "Washer reported an unsuccessful outcome", stamp, payload)
+                self._status("monitoring", "Wash ended unsuccessfully.", status)
+                return
+            elif status in NOT_RUNNING:
+                self._finish(
+                    "uncertain", "Washer stopped without observed completion", stamp, payload
+                )
+            else:
+                self._append("poll", payload)
+                self._status("recording", "Recording the current wash.", status)
+                return
+        if status in RUNNING:
+            age = (received - stamp).total_seconds()
+            if age > max(180, 3 * self.interval):
+                self._status("unavailable", "Waiting for fresh active-cycle telemetry.", status)
+                return
+            known = bool(
+                prev
+                and prev[1] in NOT_RUNNING
+                and stamp > prev[2]
+                and (stamp - prev[3]).total_seconds() >= -5
+                and (received - prev[3]).total_seconds() <= max(60, 3 * self.interval)
+                and status == "active"
+            )
+            self._begin(device_id, cycle, stamp, received, known, payload)
+            self._status("recording", "Recording the current wash.", status)
+        else:
+            self._status("monitoring", "Watching for the next wash.", status)
+
+    def start(self):
+        if self.thread and self.thread.is_alive():
+            return
+        self.stop_event.clear()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="washer-monitor")
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop_event.is_set():
+            self.poll_once()
+            self.stop_event.wait(self.interval)
 
     def delete(self, session_id):
         with self.lock:
             if self.active == session_id:
-                raise RecordingError("Stop the recording before deleting it.")
+                raise RecordingError("Cannot delete a wash while it is being recorded.")
             with self.db() as db:
                 result = db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
                 if result.rowcount != 1:

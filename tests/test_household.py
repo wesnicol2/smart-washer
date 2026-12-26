@@ -1,3 +1,5 @@
+import base64
+
 from fastapi.testclient import TestClient
 
 from smart_washer.api import create_app
@@ -52,22 +54,53 @@ def test_shared_selection_persists_and_requires_explicit_setup(tmp_path):
         assert new_client.get(f"/api/devices/{SECOND}").status_code == 200
 
 
-def test_recording_is_bound_to_authoritative_selection(tmp_path):
-    with TestClient(create_app(tmp_path, provider=SeveralAppliances(), password="")) as client:
-        assert (
-            client.post("/api/recordings", headers=ACTION, json={"device_id": FIRST}).status_code
-            == 409
-        )
+def test_recording_selection_is_authoritative_and_switch_interrupts(tmp_path, monkeypatch):
+    import time
+
+    from test_recordings import TraceProvider
+
+    from smart_washer.recordings import Recorder
+
+    class SeveralLiveAppliances(TraceProvider):
+        def devices(self):
+            return [
+                *super().devices(),
+                {**self.summary, "deviceId": SECOND, "deviceName": "Another washer"},
+            ]
+
+    original_start = Recorder.start
+
+    def fast_start(recorder):
+        recorder.interval = 0.02
+        return original_start(recorder)
+
+    monkeypatch.setattr(Recorder, "start", fast_start)
+    provider = SeveralLiveAppliances()
+    with TestClient(
+        create_app(tmp_path, provider=provider, password="pass"),
+        headers={"Authorization": "Basic " + base64.b64encode(b"washer:pass").decode()},
+    ) as client:
+        provider.set_state("active")
+        assert client.get("/api/recordings").json() == {"recordings": []}
         assert choose(client).status_code == 200
-        assert (
-            client.post("/api/recordings", headers=ACTION, json={"device_id": SECOND}).status_code
-            == 409
-        )
-        started = client.post("/api/recordings", headers=ACTION, json={"device_id": FIRST})
-        assert started.status_code == 201
-        assert choose(client, SECOND).status_code == 409
-        assert client.get("/api/status").json()["washer"]["deviceId"] == FIRST
-        client.post(f"/api/recordings/{started.json()['id']}/stop", headers=ACTION)
+        for _ in range(100):
+            records = client.get("/api/recordings").json()["recordings"]
+            if records:
+                break
+            time.sleep(0.02)
+        first = records[0]
+        assert first["device_id"] == FIRST
+        assert all(call == FIRST for call in provider.requests)
+        assert choose(client, SECOND).status_code == 200
+        for _ in range(100):
+            records = client.get("/api/recordings").json()["recordings"]
+            if len(records) == 2:
+                break
+            time.sleep(0.02)
+        assert len(records) == 2
+        assert client.get(f"/api/recordings/{first['id']}").json()["status"] == "interrupted"
+        assert records[0]["device_id"] == SECOND
+        assert client.get("/api/status").json()["washer"]["deviceId"] == SECOND
 
 
 def test_selection_isolated_by_provider_and_mutation_protected(tmp_path):
