@@ -671,4 +671,171 @@ function changesBetween(previous, current) {
   }
   return changes;
 }
-function sampleRow sampleRow_PLACEHOLDER
+function sampleRow(sample, pager) {
+  const item = node("details"), kind = sample.kind === "error" ? "Capture gap" : sample.kind === "event" ? "Event" : "Snapshot";
+  const fields = sample.kind === "error" ? null : flatten(sample.payload?.raw ?? sample.payload);
+  const changes = changesBetween(pager.previous, fields);
+  pager.previous = fields || pager.previous;
+  const changedLabel = changes ? " · " + (changes.length ? changes.length + (changes.length === 1 ? " changed field" : " changed fields") : "No field changes") : "";
+  const summary = node("summary", kind + " · " + dateTime(sample.received_at) + changedLabel);
+  item.append(summary);
+  let built = false;
+  item.addEventListener("toggle", () => {
+    if (!item.open || built) return;
+    built = true;
+    if (sample.kind === "error") {
+      item.append(node("p", sample.payload?.error || "Capture error; no successful snapshot was saved.", "sample-gap"));
+    } else {
+      const {sourceTime} = reportedFields(sample.payload);
+      if (sourceTime) item.append(node("p", "Washer-reported state time: " + dateTime(sourceTime)));
+      if (changes?.length) {
+        const list = node("ul", undefined, "field-changes");
+        for (const [path, before, after] of changes) {
+          const li = node("li"); li.append(node("strong", path));
+          li.append(node("code", (before ?? "(absent)") + " → " + (after ?? "(absent)")));
+          list.append(li);
+        }
+        const changeDetails = node("details");
+        changeDetails.append(node("summary", "View changed fields"), list);
+        item.append(changeDetails);
+      } else if (!changes) item.append(node("p", "No earlier loaded snapshot to compare."));
+    }
+    item.append(node("p", "Raw observation"), node("pre", JSON.stringify(sample.payload, null, 2)));
+  });
+  return item;
+}
+async function loadSamples(force = false) {
+  const pager = state.samples;
+  if (!pager || pager.busy || (pager.initialized && pager.hasMore && !force)) return;
+  pager.busy = true;
+  $("load-more-samples").disabled = true;
+  const query = new URLSearchParams({after: String(pager.cursor), limit: "100"});
+  if (pager.filter) query.set("cycle_id", pager.filter);
+  try {
+    const data = await api(recordingPath(pager.session) + "/samples?" + query);
+    if (state.samples !== pager) return;
+    const fragment = document.createDocumentFragment();
+    for (const sample of data.samples || []) {
+      if (pager.ids.has(sample.id)) continue;
+      pager.ids.add(sample.id);
+      pager.count++;
+      fragment.append(sampleRow(sample, pager));
+    }
+    $("record-detail").append(fragment);
+    pager.cursor = data.nextCursor;
+    pager.hasMore = Boolean(data.hasMore);
+    pager.initialized = true;
+    $("sample-status").textContent = pager.count ? pager.count + (pager.count === 1 ? " saved observation shown" : " saved observations shown") + (pager.hasMore ? " · more available" : "") + "." : "No observations saved" + (pager.filter ? " for this cycle." : " yet.");
+    $("load-more-samples").hidden = !pager.hasMore;
+  } catch (error) {
+    if (state.samples === pager) $("sample-status").textContent = "Could not load observations: " + error.message;
+    throw error;
+  } finally {
+    pager.busy = false;
+    if (state.samples === pager) $("load-more-samples").disabled = false;
+  }
+}
+$("record-export").onclick = () => {
+  if (!state.session) return;
+  window.location.assign(recordingPath(state.session) + "/export");
+};
+$("record-finish").onclick = () => run(async () => {
+  const id = state.session;
+  if (!isRecording(state.detail) || !confirm("Finish recording this laundry session? This only stops data capture. It does not stop or change the physical washer.")) return;
+  if (!await leaveEditor()) return;
+  $("record-finish").disabled = true;
+  try {
+    await api(recordingPath(id) + "/finish", "POST");
+    recordActive(null); renderOverview();
+    if (state.session === id) {
+      await loadDetails(); await loadSamples(false);
+    }
+    await loadRecords();
+    notice("Recording finished. The washer was not changed.");
+  } finally { $("record-finish").disabled = false; }
+});
+$("record-delete").onclick = () => run(async () => {
+  const id = state.session;
+  if (!id || isRecording(state.detail) || !confirm("Permanently delete this recording, its notes, and all saved observations?")) return;
+  if (!await leaveEditor()) return;
+  await api(recordingPath(id), "DELETE");
+  if (state.session === id) await navigate("history");
+  notice("Recording deleted.");
+});
+$("add-note-form").onsubmit = event => {
+  event.preventDefault();
+  void run(async () => {
+    const id = state.session, text = $("note-text").value.trim();
+    if (!id || !text) return;
+    $("add-note").disabled = true;
+    try {
+      const result = await api(recordingPath(id) + "/notes", "POST", {text});
+      if (state.session === id) {
+        state.detailEpoch++; applyDetail(result);
+        if ($("note-text").value.trim() === text) $("note-text").value = "";
+      }
+    } finally { $("add-note").disabled = false; }
+  });
+};
+$("devices").onclick = () => run(discover);
+$("authorize").onclick = () => run(async () => {
+  const response = await api("/api/auth/begin", "POST");
+  window.location.assign(response.url);
+});
+$("device").onchange = () => run(async () => {
+  const id = $("device").value;
+  if (!id || activeId() || state.selecting) { $("device").value = state.device; return; }
+  state.selecting = true; state.selectionEpoch++; renderOverview();
+  try {
+    const result = await api("/api/washer", "PUT", {device_id: id});
+    state.status.washer = result.washer;
+    applyWasher(result.washer);
+    notice("Household washer selected.");
+  } finally {
+    state.selecting = false; renderOverview();
+    await getStatus();
+  }
+});
+$("disconnect").onclick = () => run(async () => {
+  if (activeId() || !confirm("Disconnect SmartHQ for the whole household? Saved recordings are kept.")) return;
+  state.selecting = true; state.selectionEpoch++; renderOverview();
+  try {
+    await api("/api/auth/disconnect", "POST");
+    state.discoveryAttempted = false;
+    notice("SmartHQ disconnected.");
+  } finally {
+    state.selecting = false; renderOverview();
+    await getStatus();
+  }
+});
+
+// These status/history reads are local; the server owns the recording and its
+// capture schedule. A closed or sleeping phone has no bearing on collection.
+async function refresh() {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  try {
+    try { await getStatus(); } catch (error) { notice("Could not refresh washer status: " + error.message, true); }
+    if (state.view === "history") {
+      if (state.session) {
+        await loadDetails();
+        if (state.samples) await loadSamples(false);
+      } else await loadRecords();
+    }
+  } finally { state.refreshing = false; }
+}
+$("reload-records").onclick = () => run(refresh);
+window.addEventListener("hashchange", () => run(() => { const route = routeFromLocation(); return showRoute(route.view, route.session); }));
+window.addEventListener("focus", () => { void run(refresh); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) void run(refresh); });
+setInterval(() => { if (!document.hidden) void run(refresh); }, 5000);
+setInterval(() => { if (!document.hidden && isRecording(state.detail)) renderStats(state.detail); }, 1000);
+
+void run(async () => {
+  const auth = new URLSearchParams(location.search).get("auth");
+  if (auth) history.replaceState(null, "", "/#settings");
+  const route = routeFromLocation();
+  try { await getStatus(); } catch (error) { notice("Could not refresh washer status: " + error.message, true); }
+  await showRoute(route.view, route.session);
+  if (auth) notice(auth === "success" ? "SmartHQ authorization succeeded." : "SmartHQ authorization failed. Try again.", auth !== "success");
+});
