@@ -11,14 +11,12 @@
 <body>
 <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <symbol id="i-washer" viewBox="0 0 24 24"><rect x="3.5" y="2.5" width="17" height="19" rx="2"/><path d="M4 7h16M7 5h.1M10 5h.1"/><circle cx="12" cy="14" r="5"/><path d="M7.5 14c3-3 6 3 9 0"/></symbol>
-  <symbol id="i-shirt" viewBox="0 0 24 24"><path d="m7 3-5 3 2 5 3-1v11h10V10l3 1 2-5-5-3a5 5 0 0 1-10 0Z"/></symbol>
-  <symbol id="i-towels" viewBox="0 0 24 24"><path d="M3 7 6 3h12l3 4zM3 11h18M5 15h14M7 19h10"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
-  <symbol id="i-home" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
-  <symbol id="i-cycles" viewBox="0 0 24 24"><path d="M3 5h5m4 0h9M3 12h11m4 0h3M3 19h3m4 0h11M8 2v6m6 1v6M6 16v6"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.5 6.5M3 4v7h7m2-5v6l4 2"/></symbol>
-  <symbol id="i-diagnostics" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m6 15 4-5 4 4 4-7"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/><circle cx="12" cy="12" r="7"/></symbol>
+  <symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
 </svg>
 <main class="app-shell">
   <header class="washer-header">
@@ -30,79 +28,108 @@
     <span id="source" class="pill" role="status">Checking…</span>
   </header>
   <div class="app-content">
-    <section id="home-view" class="view" aria-labelledby="my-cycles-title">
-      <div class="section-top home-heading">
-        <h2 id="my-cycles-title">My cycles</h2>
-        <button type="button" class="icon-button" id="home-add" aria-label="Create cycle">
-          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-        </button>
-      </div>
-      <div id="home-cards" class="cycle-grid"></div>
-      <p class="home-note">Draft cycles · Remote start not enabled</p>
-    </section>
-    <section id="cycles-view" class="view" hidden aria-labelledby="cycle-title">
-      <div class="section-top"><h2 id="cycle-title">My cycles</h2><button id="cycles-add" type="button" class="secondary">+ Create cycle</button></div>
-      <p>Draft your preferred settings. Saved only in this browser; not sent to the washer.</p>
-      <div id="cycle-list"></div>
-      <form id="cycle-form" class="card" hidden>
-        <h3 id="form-title">Create cycle</h3>
-        <label for="cycle-name">Name</label><input id="cycle-name" required maxlength="60" placeholder="e.g. Towels">
-        <label for="cycle-mode">Desired wash cycle</label><input id="cycle-mode" maxlength="60" placeholder="e.g. Normal">
-        <div class="form-row">
-          <div><label for="cycle-temperature">Temperature</label><input id="cycle-temperature" maxlength="40" placeholder="e.g. Warm"></div>
-          <div><label for="cycle-spin">Spin</label><input id="cycle-spin" maxlength="40" placeholder="e.g. Medium"></div>
-        </div>
-        <label for="cycle-options">Additional options</label><input id="cycle-options" maxlength="120" placeholder="e.g. Extra rinse">
-        <p class="form-note">Preferences only. Actual supported settings still need to be discovered.</p>
-        <div class="actions">
-          <button type="submit">Save draft</button><button id="cycle-cancel" type="button" class="secondary">Cancel</button>
-          <button id="cycle-delete" type="button" class="secondary danger" hidden>Delete</button>
-        </div>
-      </form>
-    </section>
-    <section id="recordings" class="view" hidden aria-labelledby="history-title">
-      <div class="section-top view-heading"><h2 id="history-title">History</h2><button id="reload-records" class="secondary">Refresh</button></div>
-      <section class="card">
-        <h3>Discovery recordings</h3>
-        <p id="poll-info">Periodic snapshots only; no background archive.</p>
-        <p id="record-device" class="subtle">Select your washer in Diagnostics.</p>
-        <div class="actions"><button id="start-record" disabled>Start recording</button><button id="history-diagnostics" class="secondary">Select washer</button></div>
-        <div id="record-list"></div>
-      </section>
-      <section class="card" id="detail-card" hidden>
-        <div class="section-top"><h3>Session observations</h3><button id="record-export" class="secondary">Export JSON</button></div>
-        <p id="record-meta"></p><div id="record-detail"></div>
-      </section>
-    </section>
-    <section id="diagnostics-view" class="view" hidden aria-labelledby="diagnostics-title">
-      <h2 id="diagnostics-title" class="view-heading">Diagnostics</h2>
-      <section class="card connection">
-        <div class="section-top"><div><h3>Connection</h3><p id="connection">Checking connection…</p></div><span class="pill">Read only</span></div>
-        <div class="actions"><button id="authorize" hidden>Authorize SmartHQ</button><button id="disconnect" hidden class="secondary">Disconnect</button><button id="devices" class="secondary">Discover devices</button></div>
-        <label for="device">Appliance</label>
-        <div class="actions"><select id="device"><option value="">Select a device</option></select><button id="refresh" disabled>Refresh snapshot</button></div>
-      </section>
-      <section id="explorer">
-        <div id="snapshot-summary" class="stats">
-          <div><span>Services</span><strong id="service-count">—</strong></div>
-          <div><span>Raw fields</span><strong id="field-count">—</strong></div>
-          <div><span>Verified writable</span><strong>0</strong></div>
-        </div>
-        <section class="card">
-          <div class="section-top"><div><h3>Device snapshot</h3><p id="freshness">Select an appliance to see all available data.</p></div><button id="snapshot-export" disabled class="secondary">Export JSON</button></div>
-          <label for="filter">Filter field names or values</label><input id="filter" type="search" placeholder="e.g. remaining, cycle, door, temperature">
-          <div id="fields"></div>
-          <details><summary>Raw snapshot</summary><pre id="raw">No snapshot loaded.</pre></details>
-        </section>
-      </section>
-    </section>
     <div id="notice" role="status" aria-live="polite" hidden></div>
+    <section id="recordings" class="view" aria-label="Laundry history">
+      <div id="history-overview">
+        <div class="session-start">
+          <button id="start-session" class="primary-full" disabled><svg class="icon" aria-hidden="true"><use href="#i-record"/></svg>Record laundry session</button>
+          <button id="open-active" class="primary-full" hidden><svg class="icon" aria-hidden="true"><use href="#i-record"/></svg>View active session</button>
+          <p id="capture-info">Record data only during manually initiated sessions.</p>
+          <button id="history-settings" type="button" class="secondary" hidden>Connect washer</button>
+        </div>
+        <div class="section-top history-heading"><h2 id="history-title">History</h2><button id="reload-records" class="quiet">Refresh</button></div>
+        <div id="record-list" aria-label="Historical recordings"></div>
+      </div>
+      <section id="detail-card" hidden aria-labelledby="detail-title">
+        <button id="detail-back" type="button" class="quiet back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>History</button>
+        <div class="section-top detail-heading">
+          <h2 id="detail-title">Session details</h2>
+          <span id="detail-status" class="pill"></span>
+        </div>
+        <p id="record-meta"></p>
+        <section id="metadata-editor" class="card" aria-labelledby="metadata-title" hidden>
+          <div class="section-top"><h3 id="metadata-title">Session details</h3><span id="metadata-state" class="small-label" role="status">Saved</span></div>
+          <form id="metadata-form" novalidate>
+            <label for="session-name">Session name</label>
+            <input id="session-name" maxlength="120" placeholder="Laundry session" autocomplete="off">
+            <div class="section-top product-heading"><label>Detergents &amp; additives</label><span class="small-label">Grams</span></div>
+            <div id="products"></div>
+            <button id="add-product" class="secondary wide" type="button">+ Add product</button>
+            <label for="session-notes">Notes (optional)</label>
+            <textarea id="session-notes" rows="3" maxlength="4000" placeholder="Anything worth remembering"></textarea>
+            <p id="metadata-message" role="status" aria-live="polite" hidden></p>
+            <button id="metadata-reload" class="secondary wide" type="button" hidden>Reload latest saved details</button>
+            <button id="save-metadata" class="wide" type="submit">Save &amp; continue recording</button>
+          </form>
+        </section>
+        <div id="capture-stats" class="stats" aria-label="Recording statistics">
+          <div><span id="duration-label">Elapsed</span><strong id="elapsed">—</strong></div>
+          <div><span>Snapshots</span><strong id="snapshot-count">0</strong></div>
+          <div><span>Errors / gaps</span><strong id="gap-count">0</strong></div>
+        </div>
+        <section id="capture-health" class="health" aria-labelledby="health-title">
+          <h3 id="health-title">Capture status</h3>
+          <p id="monitor-message" role="status"></p>
+          <p id="last-success"></p>
+          <p id="poll-info"></p>
+          <p id="record-deadline" hidden></p>
+          <button id="detail-connect" type="button" class="secondary" hidden>Reauthorize in Settings</button>
+        </section>
+        <section class="detail-section" aria-labelledby="cycle-title">
+          <h3 id="cycle-title">Detected machine cycles</h3>
+          <p id="cycle-empty">No machine cycles identified yet.</p>
+          <div id="cycles"></div>
+        </section>
+        <section id="metadata-summary" class="detail-section" aria-labelledby="products-title">
+          <div class="section-top"><h3 id="products-title">Products &amp; notes</h3><button id="edit-metadata" class="quiet" type="button">Edit details</button></div>
+          <div id="product-summary"></div>
+          <p id="notes-summary" class="notes" hidden></p>
+          <ol id="timestamped-notes" aria-label="Timestamped notes"></ol>
+          <form id="add-note-form" hidden>
+            <label for="note-text">Timestamped note</label>
+            <div class="actions">
+              <input id="note-text" maxlength="2000" placeholder="e.g. Started next rinse">
+              <button type="submit" class="secondary" id="add-note">Add note</button>
+            </div>
+          </form>
+        </section>
+        <section class="detail-section" aria-labelledby="telemetry-title">
+          <div class="section-top"><h3 id="telemetry-title">Recorded telemetry</h3><button id="record-export" class="quiet"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Export JSON</button></div>
+          <p id="latest-receipt"></p>
+          <p id="latest-source"></p>
+          <dl id="latest-fields"></dl>
+          <details id="latest-snapshot" hidden>
+            <summary>Latest saved snapshot</summary><pre id="latest-json"></pre>
+          </details>
+          <label for="cycle-filter">Observations</label>
+          <select id="cycle-filter"><option value="">Entire session</option></select>
+          <p id="sample-status" role="status">Loading observations…</p>
+          <div id="record-detail"></div>
+          <button id="load-more-samples" type="button" class="secondary wide" hidden>Load more observations</button>
+        </section>
+        <div id="record-actions" class="record-actions">
+          <button id="record-finish" type="button" class="danger wide" hidden>Finish session</button>
+          <button id="record-delete" type="button" class="secondary danger-outline wide" hidden>Delete recording</button>
+        </div>
+      </section>
+    </section>
+    <section id="settings-view" class="view" hidden aria-labelledby="settings-title">
+      <h2 id="settings-title" class="view-heading">Settings</h2>
+      <section class="connection" aria-labelledby="connection-title">
+        <h3 id="connection-title">Washer connection</h3>
+        <p id="connection" role="status">Checking connection…</p>
+        <div class="actions"><button id="authorize" hidden>Authorize SmartHQ</button><button id="disconnect" hidden class="secondary">Disconnect</button></div>
+        <div id="selection-controls" hidden>
+          <label for="device">Household washer</label>
+          <div class="actions"><select id="device"><option value="">Select household washer</option></select><button id="devices" class="secondary">Discover devices</button></div>
+        </div>
+        <p id="settings-active" hidden>Finish the active session before changing or disconnecting the washer. You can reauthorize while recording.</p>
+      </section>
+    </section>
   </div>
   <nav class="bottom-nav" aria-label="Main navigation">
-    <button type="button" data-view="home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
-    <button type="button" data-view="cycles"><svg class="icon" aria-hidden="true"><use href="#i-cycles"/></svg><span>Cycles</span></button>
-    <button type="button" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></button>
-    <button type="button" data-view="diagnostics"><svg class="icon" aria-hidden="true"><use href="#i-diagnostics"/></svg><span>Diagnostics</span></button>
+    <button type="button" data-view="history" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></button>
+    <button type="button" data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
   </nav>
 </main>
 </body>

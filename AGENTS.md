@@ -76,32 +76,26 @@ must precede claims about specific settings or ability to remote start.
 
 ## Phased implementation
 
-1. **Connectivity and discovery, read-only.** 1a delivers a mock-first web
-   application, official v2 OAuth adapter, raw service/config/state/command
-   capability explorer, and explicit snapshot recordings. Complete Phase 1
-   with actual account authorization, device-selected event stream, source
-   reconciliation, verified schema/labels and versioned capability report.
-   Evaluate the optional independently authenticated read-only gehomesdk ERD
-   comparator, without guessing registers. Live account/device support is
-   not yet verified.
-2. **Comprehensive controls.** Capability-derived settings editor showing all
-   returned compatible options, unknowns, and advertised vs observed verified
-   writes. Supervised reversible tests only; test with the owner present,
-   determine physical arming and readiness, never override built-in interlocks.
-3. **Application-triggered laundry.** Open a telemetry session before any
-   command. Check live state, apply verified settings, confirm exact readback
-   and readiness, send one start, verify observed running, record all received
-   raw/decoded observations and gaps until completion. No blind command retry,
-   automatic start, or command replay after restart.
-4. **Personal presets.** Named recipes like Wes' lights and Wes' darks whose
-   settings Wes chooses after experiments. Save, repeat, and favorites. One
-   deliberate click when all settings/readiness are verified; if preparation
-   or physical arming is required, report that honestly and don't auto-start.
-   Preserve the advanced controls and telemetry view.
-5. **Refine from use.** Improve capture coverage, reports, completion
-   notifications if requested, convenience and reliability. No mandatory
-   idle/unrelated-load archives, hardware modifications, or native preset
-   overwrites.
+The owner approved one feature at a time and requested the simplest possible
+interface. Do not add features without discussing and receiving approval.
+
+1. **Connected, read-only manual laundry sessions (current).** SmartHQ OAuth
+   and shared household washer selection already work. A household member
+   explicitly starts one recording, encompassing preparation, idle periods,
+   and any number of machine cycles until Finish or the 24-hour deadline.
+   No automatic recording or background polling outside a manual session.
+   Legacy discovery and standalone automatic history are preserved.
+2. **Next, subject to separate approval:** discover the actual control and
+   event capabilities, including optional read-only gehomesdk comparison.
+   The owner-provided GFW510SCN2WW snapshots advertise start/stop/delay, but
+   no writable cycle, soil, temperature or spin services. Do not infer writes.
+3. **Later, subject to approval:** supervised verified commands, recipe
+   execution (including multiple sequential cycles only when supported),
+   immutable historical recipes, create recipe from history, preparation
+   instructions, phone installability, historical aggregates, and LIFX rules.
+   Never override physical arming or safety interlocks. No blind start retry
+   or command replay. Keep complete recipe timing distinct from individual
+   machine-cycle timing.
 
 ## Architecture decisions
 
@@ -109,15 +103,15 @@ must precede claims about specific settings or ability to remote start.
   to avoid introducing a second build pipeline before discovering device
   capabilities. React/TypeScript from the original plan is deferred, not
   necessary for this small initial explorer.
-- Home follows the owner's two-column preset-card concept, with the detailed
-  capability explorer and connection tools under Diagnostics, and recordings
-  under History. The app uses the full viewport rather than an enclosing card;
-  the fixed navigation dock remains reachable on short and long views, with
-  safe-area and bottom content space reserved. The example cycle settings are editable browser-local drafts:
-  they are not verified compatibility, server-synced presets, or appliance
-  writes. The home badge reports connection mode/selection, never unverified
-  remote-start readiness. Start buttons remain disabled until Phase 3 safety
-  checks and actual control have been implemented.
+- History is the default screen, with only Settings as another tab. The Record
+  laundry session action commits a server-side session immediately, then opens
+  preparation fields. Names, decimal grams (null means unknown, not zero),
+  optional notes and timestamped notes are user metadata; edits use revision
+  checks to avoid silent lost updates when both phones edit. Active and
+  finished sessions share the detail screen, including derived cycles, raw
+  paginated observations and a point-in-time export. The removed Diagnostics,
+  old draft cycles and placeholder command controls are not reintroduced.
+  Browsing History reads local persisted state, never calls SmartHQ separately.
 - Official SmartHQ documented v2 Digital Twin first. Fixed HTTPS API and
   authorization origins, no generic HTTP proxy or command API. Unknown fields
   are preserved, fixture values synthetic. Service tuple, config, state and
@@ -129,18 +123,56 @@ must precede claims about specific settings or ability to remote start.
   reauthorization (no repeated rotation). Basic app authentication in live
   mode, private HTTPS, no CORS, mutation header, no request URL access log.
   Data mounts and reverse proxy logs must be protected. Disconnect is local.
-- Explicit polling sessions only, one at a time. Initial/poll/final snapshots
-  and safe errors in SQLite WAL, no dashboard archival. Record received time
-  and preserve source timestamps. Limited duration/observation count/retained
-  payload bytes/session count; delete old sessions to free logical capacity.
-  Abandoned sessions marked interrupted after restart. A snapshot sequence
-  is not an event stream; short transitions may be missed. Stream reconnect,
-  deduplication and optional ERD collection are next Phase 1 work.
+- One shared household connection and explicitly selected washer per provider
+  and per deployment. Selection is persisted in a private SQLite database in
+  the data mount, independent of browser state. Discovery requires a known
+  washer in the authorized account. Changing washers or disconnecting during
+  a session is blocked server-side. Reauthorization for the existing selection
+  is available, with a recorded gap. No per-person SmartHQ accounts.
+- One worker lives in the application lifespan, wakes for a manually initiated
+  session, and never polls the provider while idle. Start/finish are server
+  mutations, independent of browser or slow upstream responses; an active
+  database constraint prevents duplicate household sessions. Start stores an
+  absolute UTC 24-hour deadline. After restart the same unexpired session
+  resumes and gaps are visible; expiration during downtime is finalized at
+  the stored deadline rather than resetting the timer. Finish stops session
+  capture, never the washer, and a finished recording does not imply that
+  individual cycles completed successfully.
+- Save successful, identity-checked and credential-redacted raw snapshots
+  before interpreting them, including idle, stale, offline and unfamiliar
+  states. Distinguish last attempted read, last persisted raw observation, and
+  device-reported source freshness. Failures/backoff are visible; never invent
+  data for a missing interval. Use 20 seconds by default because GE's quota
+  and source cadence are not verified. Explicit read-only snapshot routes
+  remain available for authorized callers, not for routine UI refreshes.
+- Machine-cycle segments within a manual session are a derived interpretation
+  of the exact observed laundry.state.v1 tuple, not separate recordings.
+  active/paused can identify a run, endofcycle explicitly completes it even
+  with nonzero remaining time, idle/standby/change without terminal evidence
+  is uncertain, and a first observed active state may have an unknown start.
+  Unknown, stale or out-of-order observations cannot establish a reliable
+  transition; successive identical cycles can be missed. Durations are
+  observed or unknown, not invented. A cycle cut off by the session boundary
+  is interrupted/partial, never silently marked successful.
+- SQLite additive migration retains old sessions and samples, marking obsolete
+  in-progress manual-discovery or automatic records interrupted. New manual
+  session metadata, samples, timestamps and derived cycle segments are private
+  durable state. Raw persistence is independent of classification. Protect a
+  100 MiB disk reserve, surface storage problems and resume only the same
+  recording when space returns; do not delete history. Cursor-bounded raw
+  reads and consistent point-in-time exports avoid repeatedly loading long
+  recordings into memory. Test and production mounts remain isolated; code
+  promotion does not transfer historical data between them.
+- The owner supplied two towels discovery exports that had a 6m24s gap due
+  to the old one-hour cutoff. They contained fill/wash/spin/rinse/spin and
+  explicit completion at 92m44s, despite a nonzero remaining-time value.
+  The second export also captured a separate self-clean cycle. This evidence
+  motivates state segmentation and preserving gaps; no data is committed to
+  the repository.
 - Live API request/response and OAuth details need integration testing; docs
-  differ on refresh and event-stream endpoint details. Do not assume an
-  approved developer client is already available. The provider's OAuth
-  token exchange uses form encoding at /oauth2/token. No live call has been
-  made in development.
+  differ on refresh and event-stream endpoint details. The provider's OAuth token exchange uses form encoding at /oauth2/token.
+  Owner confirmed authorization and exported live state from the target washer;
+  token renewal and manual session capture still need live verification.
 - Keep deployment conventions unchanged: separate test and production state,
   template image/port/entrypoint. The existing image uses the template default
   container UID; non-root mount compatibility must be verified on the server
@@ -182,8 +214,8 @@ Phase 1a replaces the day-one WSGI health skeleton. /health remains stable.
 ## Things deliberately not done
 
 - **No mypy, no ESLint.** Ruff only. See `CONTRIBUTING.md`.
-- No appliance writes, verified cycle presets or enabled start controls until real capabilities and safety constraints are understood. Browser-local draft editing is presentation-only.
-- No continuous recording; only explicit discovery sessions today, application-triggered wash sessions later.
+- No appliance writes, verified cycle presets or enabled start controls until real capabilities and safety constraints are understood.
+- No unsolicited idle archival (idle observations within an explicit session are intentional), new recipe UI, LIFX integration or aggregate analytics in this feature.
 
 <!-- Add your own. This section is most useful when it records the obvious
      thing you chose not to build, and why. -->

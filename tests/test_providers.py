@@ -101,3 +101,53 @@ def test_error_body_never_leaks(tmp_path):
     with pytest.raises(ProviderError, match="HTTP 400") as exc:
         p.authorize("code")
     assert "secret-token" not in str(exc.value)
+
+
+def test_retry_after_is_safe_and_exposes_rate_limit_to_recorder(tmp_path):
+    def request(req):
+        if req.url.path == "/oauth2/token":
+            return httpx.Response(
+                200, json={"access_token": "token", "refresh_token": "refresh", "expires_in": 3600}
+            )
+        return httpx.Response(429, headers={"Retry-After": "90"}, content=b"private body")
+
+    p = SmartHQProvider(
+        tmp_path,
+        "id",
+        "secret",
+        "https://localhost/auth/callback",
+        httpx.Client(transport=httpx.MockTransport(request)),
+    )
+    p.authorize("code")
+    with pytest.raises(ProviderError) as error:
+        p.device("demo")
+    assert error.value.status_code == 429
+    assert error.value.retry_after == 90
+    assert "private body" not in str(error.value)
+
+
+def test_explicit_401_refreshes_once_then_requires_reauthorization(tmp_path):
+    exchanges = []
+    reads = []
+
+    def request(req):
+        if req.url.path == "/oauth2/token":
+            exchanges.append(req.content)
+            return httpx.Response(
+                200, json={"access_token": "new", "refresh_token": "refresh", "expires_in": 3600}
+            )
+        reads.append(req)
+        return httpx.Response(401)
+
+    p = SmartHQProvider(
+        tmp_path,
+        "id",
+        "secret",
+        "https://localhost/auth/callback",
+        httpx.Client(transport=httpx.MockTransport(request)),
+    )
+    p.authorize("code")
+    with pytest.raises(ProviderError, match="Reauthorize"):
+        p.device("demo")
+    assert len(exchanges) == 2 and len(reads) == 2
+    assert not p.path.exists()
