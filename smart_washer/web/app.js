@@ -203,7 +203,18 @@ function draftFrom(s) {
     name: s.name || "Laundry session",
     products: (s.products || []).map(p => ({name: p.name || "", grams: p.grams === null || p.grams === undefined ? "" : String(p.grams)})),
     notes: s.notes || "",
+    load_grams: String(s.load_grams ?? ""),
+    load_fullness: s.load_fullness ?? "",
+    prewash_odor: s.prewash_odor ?? "",
+    postwash_odor: s.postwash_odor ?? "",
   };
+}
+const fullnessLabels = {quarter: "¼ full", half: "½ full", threequarters: "¾ full", full: "Full"};
+const odorLabels = {none: "None", slight: "Slight", moderate: "Moderate", strong: "Strong"};
+function optionalChoice(value, labels) {
+  if (!value) return null;
+  if (!Object.hasOwn(labels, value)) throw new Error("Choose one of the listed assessment values.");
+  return value;
 }
 function validatedDraft(editor) {
   const name = editor.draft.name.trim();
@@ -220,7 +231,35 @@ function validatedDraft(editor) {
     products.push({name: product, grams: grams.startsWith(".") ? "0" + grams : grams});
   }
   if (products.length > 100) throw new Error("Use at most 100 products.");
-  return {name, products, notes: editor.draft.notes, revision: editor.revision};
+  const load = editor.draft.load_grams.trim();
+  if (load && (!/^(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(load) ||
+      load.split(".")[0].replace(/^0+/, "").length > 6 || !/[1-9]/.test(load))) {
+    throw new Error("Enter a positive dry laundry weight in grams (up to 6 whole digits and 6 decimal places), or leave it empty.");
+  }
+  return {
+    name, products, notes: editor.draft.notes, revision: editor.revision,
+    load_grams: !load ? null : load.startsWith(".") ? "0" + load : load,
+    load_fullness: optionalChoice(editor.draft.load_fullness, fullnessLabels),
+    prewash_odor: optionalChoice(editor.draft.prewash_odor, odorLabels),
+    postwash_odor: optionalChoice(editor.draft.postwash_odor, odorLabels),
+  };
+}
+function renderEditorRatios(editor) {
+  // Only display server-derived ratios for the saved revision, not estimates
+  // made from unsaved values or stale results from another browser.
+  const saved = state.detail;
+  const ratios = saved?.id === editor.session && saved.revision === editor.revision &&
+    !editor.dirty && !editor.saving && !editor.conflict
+    ? (saved.product_ratios || []).filter(r => r.grams_per_1000g != null)
+    : [];
+  $("editor-ratios").hidden = !ratios.length;
+  const rows = $("editor-ratio-rows");
+  rows.replaceChildren();
+  for (const ratio of ratios) {
+    const row = node("div", undefined, "ratio-row");
+    row.append(node("span", ratio.name), node("span", String(ratio.grams_per_1000g) + " g"));
+    rows.append(row);
+  }
 }
 function editorStatus(editor, message = "", error = false) {
   if (state.editor !== editor) return;
@@ -231,6 +270,7 @@ function editorStatus(editor, message = "", error = false) {
   $("metadata-message").className = error ? "error" : "";
   $("metadata-reload").hidden = !editor.conflict;
   $("save-metadata").disabled = editor.conflict;
+  renderEditorRatios(editor);
 }
 function metadataChanged(editor) {
   if (state.editor !== editor) return;
@@ -272,6 +312,10 @@ function renderProductInputs(editor) {
 function populateEditor(editor) {
   $("session-name").value = editor.draft.name;
   $("session-notes").value = editor.draft.notes;
+  $("load-grams").value = editor.draft.load_grams;
+  $("load-fullness").value = editor.draft.load_fullness;
+  $("prewash-odor").value = editor.draft.prewash_odor;
+  $("postwash-odor").value = editor.draft.postwash_odor;
   renderProductInputs(editor);
 }
 function openEditor(s) {
@@ -359,6 +403,17 @@ $("session-name").oninput = () => { if (state.editor) {state.editor.draft.name =
 $("session-name").onchange = () => { void saveMetadata(state.editor); };
 $("session-notes").oninput = () => { if (state.editor) {state.editor.draft.notes = $("session-notes").value; metadataChanged(state.editor);} };
 $("session-notes").onchange = () => { void saveMetadata(state.editor); };
+$("load-grams").oninput = () => { if (state.editor) {state.editor.draft.load_grams = $("load-grams").value; metadataChanged(state.editor);} };
+$("load-grams").onchange = () => { void saveMetadata(state.editor); };
+for (const [id, field] of [["load-fullness", "load_fullness"], ["prewash-odor", "prewash_odor"], ["postwash-odor", "postwash_odor"]]) {
+  $(id).onchange = () => {
+    const editor = state.editor;
+    if (!editor) return;
+    editor.draft[field] = $(id).value;
+    metadataChanged(editor);
+    void saveMetadata(editor);
+  };
+}
 $("add-product").onclick = () => {
   const editor = state.editor; if (!editor || editor.draft.products.length >= 100) return;
   editor.draft.products.push({name: "", grams: ""}); renderProductInputs(editor);
@@ -529,12 +584,33 @@ function renderCycles(s) {
   else select.value = "";
 }
 function renderMetadata(s) {
+  const load = $("load-summary");
+  load.hidden = !canEdit(s);
+  load.replaceChildren();
+  if (!load.hidden) {
+    for (const [label, value] of [
+      ["Dry laundry weight", s.load_grams == null ? "Not recorded" : String(s.load_grams) + " g"],
+      ["Drum fullness", fullnessLabels[s.load_fullness] ?? "Not recorded"],
+      ["Pre-wash odor", odorLabels[s.prewash_odor] ?? "Not recorded"],
+      ["Post-wash odor", odorLabels[s.postwash_odor] ?? "Not recorded"],
+    ]) {
+      const row = node("div");
+      row.append(node("dt", label), node("dd", value));
+      load.append(row);
+    }
+  }
   const products = s.products || [];
   $("product-summary").replaceChildren();
   if (!products.length) $("product-summary").append(node("p", "No products entered."));
-  for (const product of products) {
+  for (const [i, product] of products.entries()) {
     const row = node("div", undefined, "product-summary-row");
-    row.append(node("span", product.name), node("span", product.grams === null || product.grams === undefined ? "Unknown amount" : String(product.grams) + " g", "grams"));
+    const amounts = node("div", undefined, "product-amounts");
+    amounts.append(node("span", product.grams == null ? "Unknown amount" : String(product.grams) + " g", "grams"));
+    const ratio = s.product_ratios?.[i];
+    if (ratio?.name === product.name && ratio.grams_per_1000g != null) {
+      amounts.append(node("span", String(ratio.grams_per_1000g) + " g per 1,000 g", "small-label"));
+    }
+    row.append(node("span", product.name), amounts);
     $("product-summary").append(row);
   }
   $("notes-summary").hidden = !s.notes;

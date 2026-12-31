@@ -12,6 +12,7 @@ import threading
 import uuid
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from smart_washer.household import HouseholdWasher
@@ -23,6 +24,9 @@ SESSION_DURATION = timedelta(hours=24)
 RUNNING = {"active", "paused"}
 NOT_RUNNING = {"idle", "standby", "delayed", "endofcycle"}
 FAILED = {"fault", "error", "aborted", "canceled", "cancelled"}
+_UNSET = object()
+_FULLNESS = ("quarter", "half", "threequarters", "full")
+_ODOR = ("none", "slight", "moderate", "strong")
 
 
 class RecordingError(Exception):
@@ -139,6 +143,10 @@ class Recorder:
                 ("reason", "TEXT"),
                 ("name", "TEXT"),
                 ("products_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("load_grams", "TEXT"),
+                ("load_fullness", "TEXT"),
+                ("prewash_odor", "TEXT"),
+                ("postwash_odor", "TEXT"),
                 ("notes", "TEXT NOT NULL DEFAULT ''"),
                 ("revision", "INTEGER NOT NULL DEFAULT 0"),
                 ("expires_at", "TEXT"),
@@ -243,6 +251,7 @@ class Recorder:
     def _summary(self, db, row):
         result = dict(row)
         result["products"] = json.loads(result.pop("products_json"))
+        result["product_ratios"] = self._product_ratios(result["products"], result["load_grams"])
         for key in ("classified_sample_id", "last_state_sample_id", "continuity_lost"):
             result.pop(key)
         result["timestampedNotes"] = [
@@ -448,6 +457,53 @@ class Recorder:
         return result
 
     @staticmethod
+    def _product_ratios(products, load_grams):
+        load = Decimal(load_grams) if load_grams is not None else None
+        return [
+            {
+                "name": product["name"],
+                "grams_per_1000g": (
+                    str(
+                        (Decimal(product["grams"]) * 1000 / load).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
+                    )
+                    if load is not None and product["grams"] is not None
+                    else None
+                ),
+            }
+            for product in products
+        ]
+
+    @staticmethod
+    def _load_weight(grams):
+        if grams is None:
+            return None
+        try:
+            if isinstance(grams, bool):
+                raise ValueError
+            value = Decimal(str(grams))
+            if not value.is_finite() or not 0 < value < 1_000_000:
+                raise ValueError
+            # Enforce six whole and six fractional digits just as the API does.
+            bounded = value.quantize(Decimal("0.000001"))
+            if value != bounded:
+                raise ValueError
+            if value.as_tuple().exponent < -6:
+                value = bounded
+            return format(value, "f")
+        except (InvalidOperation, ValueError) as exc:
+            raise RecordingConflict(
+                "Dry laundry weight must be a positive decimal in grams with up to six decimal places."
+            ) from exc
+
+    @staticmethod
+    def _assessment(value, options, label):
+        if value is not None and value not in options:
+            raise RecordingConflict(f"Invalid {label} assessment.")
+        return value
+
+    @staticmethod
     def _metadata(name, products, notes):
         if not isinstance(name, str) or not name.strip() or len(name) > 120:
             raise RecordingConflict("Session name must contain between 1 and 120 characters.")
@@ -471,7 +527,19 @@ class Recorder:
             clean.append({"name": title.strip(), "grams": grams})
         return name.strip(), json.dumps(clean, ensure_ascii=False, separators=(",", ":")), notes
 
-    def update(self, session_id, name, products, notes, revision):
+    def update(
+        self,
+        session_id,
+        name,
+        products,
+        notes,
+        revision,
+        *,
+        load_grams=_UNSET,
+        load_fullness=_UNSET,
+        prewash_odor=_UNSET,
+        postwash_odor=_UNSET,
+    ):
         name, encoded, notes = self._metadata(name, products, notes)
         with self.lock, self.db(write=True) as db:
             self._expire(db)
@@ -482,11 +550,52 @@ class Recorder:
                 raise RecordingConflict(
                     "Session details changed in another browser. Reload before saving."
                 )
-            self._space(len(encoded.encode()) + len(notes.encode()))
+            load_grams = (
+                row["load_grams"] if load_grams is _UNSET else self._load_weight(load_grams)
+            )
+            load_fullness = (
+                row["load_fullness"]
+                if load_fullness is _UNSET
+                else self._assessment(load_fullness, _FULLNESS, "load fullness")
+            )
+            prewash_odor = (
+                row["prewash_odor"]
+                if prewash_odor is _UNSET
+                else self._assessment(prewash_odor, _ODOR, "pre-wash odor")
+            )
+            postwash_odor = (
+                row["postwash_odor"]
+                if postwash_odor is _UNSET
+                else self._assessment(postwash_odor, _ODOR, "post-wash odor")
+            )
+            self._space(
+                sum(
+                    len(value.encode())
+                    for value in (
+                        encoded,
+                        notes,
+                        load_grams,
+                        load_fullness,
+                        prewash_odor,
+                        postwash_odor,
+                    )
+                    if value is not None
+                )
+            )
             db.execute(
-                """UPDATE sessions SET name=?,products_json=?,notes=?,revision=revision+1
+                """UPDATE sessions SET name=?,products_json=?,notes=?,load_grams=?,load_fullness=?,
+                     prewash_odor=?,postwash_odor=?,revision=revision+1
                    WHERE id=?""",
-                (name, encoded, notes, session_id),
+                (
+                    name,
+                    encoded,
+                    notes,
+                    load_grams,
+                    load_fullness,
+                    prewash_odor,
+                    postwash_odor,
+                    session_id,
+                ),
             )
             return self._details(db, session_id)
 

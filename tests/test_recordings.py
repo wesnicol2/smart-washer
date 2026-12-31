@@ -625,3 +625,144 @@ def test_backoff_honors_rate_limit_and_recovers_normal_cadence(tmp_path, clock, 
     monkeypatch.setattr(p, "device", unavailable)
     assert r.poll_once() == r.interval
     assert r.active == sid
+
+
+def test_load_fields_migrate_prior_manual_history_and_active_session(tmp_path, clock):
+    r, p, household = selected_recorder(tmp_path)
+    previous = r.begin()
+    previous_id = previous["id"]
+    advance(r, p, clock, "idle")
+    advance(r, p, clock, "active")
+    advance(r, p, clock, "endofcycle", remaining=10)
+    r.update(
+        previous_id,
+        "Prior load",
+        [{"name": "Tide", "grams": "29.50"}],
+        "Historical assessment",
+        previous["revision"],
+    )
+    r.finish(previous_id)
+    r.add_note(previous_id, "Assessment after finishing")
+    previous_before = r.details(previous_id)
+    previous_samples = read_samples(r, previous_id)
+    opened = r.begin()
+    active_id = opened["id"]
+    advance(r, p, clock, "active")
+    active_before = r.details(active_id)
+    active_samples = read_samples(r, active_id)
+    r.close()
+    fields = ("load_grams", "load_fullness", "prewash_odor", "postwash_odor")
+    # Recreate the deployed pre-metrics schema without touching any session
+    # rows, samples, notes or cycle segments.
+    with sqlite3.connect(tmp_path / "recordings.sqlite3") as db:
+        for field in fields:
+            db.execute(f"ALTER TABLE sessions DROP COLUMN {field}")
+
+    clock[0] += timedelta(seconds=20)
+    restarted = Recorder(tmp_path, p, household)
+    prior = restarted.details(previous_id)
+    assert all(prior[field] is None for field in fields)
+    assert prior["product_ratios"] == [{"name": "Tide", "grams_per_1000g": None}]
+    for field in (
+        "name",
+        "notes",
+        "products",
+        "timestampedNotes",
+        "cycles",
+        "sample_count",
+        "revision",
+        "started_at",
+        "ended_at",
+        "status",
+    ):
+        assert prior[field] == previous_before[field]
+    assert read_samples(restarted, previous_id) == previous_samples
+    assert restarted.active == active_id
+    active = restarted.details(active_id)
+    assert all(active[field] is None for field in fields)
+    for field in ("started_at", "expires_at", "status", "sample_count"):
+        assert active[field] == active_before[field]
+    # Recovery may add a gap observation but must preserve the original payload.
+    assert read_samples(restarted, active_id)[: len(active_samples)] == active_samples
+    advance(restarted, p, clock, "active", subcycle="rinse")
+    assert restarted.details(active_id)["sample_count"] == active_before["sample_count"] + 1
+    assert len(restarted.list()) == 2
+    restarted.close()
+
+
+def test_load_attributes_and_current_ratios_survive_recorder_restart(tmp_path, clock):
+    r, p, household = selected_recorder(tmp_path)
+    opened = r.begin()
+    sid = opened["id"]
+    advance(r, p, clock, "active")
+    original_samples = read_samples(r, sid)
+    products = [{"name": "Tide", "grams": "12.70"}, {"name": "FEBU", "grams": None}]
+    saved = r.update(
+        sid,
+        "Measured load",
+        products,
+        "",
+        opened["revision"],
+        load_grams="1000.005",
+        load_fullness="half",
+        prewash_odor="slight",
+        postwash_odor=None,
+    )
+    r.close()
+    clock[0] += timedelta(seconds=20)
+    restarted = Recorder(tmp_path, p, household)
+    restored = restarted.details(sid)
+    for field in (
+        "load_grams",
+        "load_fullness",
+        "prewash_odor",
+        "postwash_odor",
+        "products",
+        "product_ratios",
+        "revision",
+        "started_at",
+        "expires_at",
+        "sample_count",
+    ):
+        assert restored[field] == saved[field]
+    assert restored["product_ratios"] == [
+        {"name": "Tide", "grams_per_1000g": "12.70"},
+        {"name": "FEBU", "grams_per_1000g": None},
+    ]
+    assert restarted.active == sid
+    assert read_samples(restarted, sid)[: len(original_samples)] == original_samples
+    advance(restarted, p, clock, "active", subcycle="rinse")
+    finished = restarted.finish(sid)
+    changed = restarted.update(
+        sid,
+        saved["name"],
+        products,
+        saved["notes"],
+        finished["revision"],
+        load_grams="5000",
+        postwash_odor="none",
+    )
+    assert changed["product_ratios"] == [
+        {"name": "Tide", "grams_per_1000g": "2.54"},
+        {"name": "FEBU", "grams_per_1000g": None},
+    ]
+    assert changed["load_fullness"] == "half"
+    assert changed["prewash_odor"] == "slight"
+    assert changed["postwash_odor"] == "none"
+    assert changed["status"] == "finished"
+    restarted.close()
+    recovered = Recorder(tmp_path, p, household)
+    exported = json.loads("".join(recovered.iter_export(sid)))
+    for field in (
+        "load_grams",
+        "load_fullness",
+        "prewash_odor",
+        "postwash_odor",
+        "product_ratios",
+        "products",
+        "sample_count",
+        "expires_at",
+    ):
+        assert exported[field] == changed[field]
+    assert recovered.active is None
+    recovered.close()

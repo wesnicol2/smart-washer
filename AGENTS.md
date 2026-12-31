@@ -85,6 +85,9 @@ interface. Do not add features without discussing and receiving approval.
    and any number of machine cycles until Finish or the 24-hour deadline.
    No automatic recording or background polling outside a manual session.
    Legacy discovery and standalone automatic history are preserved.
+   Owner-approved load metrics extend manual metadata: optional dry load grams,
+   drum fullness, and before/after odor. All remain editable after recording
+   without changing cycle or session boundaries.
 2. **Next, subject to separate approval:** discover the actual control and
    event capabilities, including optional read-only gehomesdk comparison.
    The owner-provided GFW510SCN2WW snapshots advertise start/stop/delay, but
@@ -163,6 +166,15 @@ interface. Do not add features without discussing and receiving approval.
   reads and consistent point-in-time exports avoid repeatedly loading long
   recordings into memory. Test and production mounts remain isolated; code
   promotion does not transfer historical data between them.
+- Load weight is a measured dry-laundry total for the session, not a separate
+  measurement for each machine cycle. Persist it as an optional positive
+  decimal in grams. Fullness and before/after odor are optional user assessments,
+  not washer-sensed values; distinguish unrecorded odor from explicitly none.
+  Product-to-load ratios are descriptive, derived from entered grams per
+  1,000 g of laundry, never predicted dosage or evidence of cleaning causality.
+  Use additive nullable columns and preserve prior samples, notes and original
+  deadlines. Metadata revision checks include these fields, omitted new
+  fields from old clients preserve existing values, and explicit null clears.
 - The owner supplied two towels discovery exports that had a 6m24s gap due
   to the old one-hour cutoff. They contained fill/wash/spin/rinse/spin and
   explicit completion at 92m44s, despite a nonzero remaining-time value.

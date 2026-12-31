@@ -12,7 +12,7 @@ import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import uvicorn
@@ -61,6 +61,19 @@ class SessionUpdate(BaseModel):
     products: list[ProductInput] = Field(max_length=100)
     notes: str = Field(max_length=4000)
     revision: int = Field(ge=0)
+    load_grams: Decimal | None = Field(
+        default=None, gt=0, max_digits=12, decimal_places=6, allow_inf_nan=False
+    )
+    load_fullness: Literal["quarter", "half", "threequarters", "full"] | None = None
+    prewash_odor: Literal["none", "slight", "moderate", "strong"] | None = None
+    postwash_odor: Literal["none", "slight", "moderate", "strong"] | None = None
+
+    @field_validator("load_grams", mode="before")
+    @classmethod
+    def reject_boolean(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Enter dry laundry weight in grams, not a boolean.")
+        return value
 
 
 class TimestampedNote(BaseModel):
@@ -359,6 +372,10 @@ def create_app(
             [row.model_dump(mode="json") for row in update.products],
             update.notes,
             update.revision,
+            **update.model_dump(
+                include={"load_grams", "load_fullness", "prewash_odor", "postwash_odor"},
+                exclude_unset=True,
+            ),
         )
 
     @app.post("/api/recordings/{session_id}/notes")
