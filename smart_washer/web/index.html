@@ -52,9 +52,39 @@
           <form id="metadata-form" novalidate>
             <label for="session-name">Session name</label>
             <input id="session-name" maxlength="120" placeholder="Laundry session" autocomplete="off">
+            <label for="load-grams">Dry laundry weight (g)</label>
+            <input id="load-grams" type="text" inputmode="decimal" maxlength="14" placeholder="Optional" autocomplete="off">
+            <label for="load-fullness">Drum fullness</label>
+            <select id="load-fullness">
+              <option value="">Not recorded</option>
+              <option value="quarter">¼ full</option>
+              <option value="half">½ full</option>
+              <option value="threequarters">¾ full</option>
+              <option value="full">Full</option>
+            </select>
+            <label for="prewash-odor">Pre-wash odor</label>
+            <select id="prewash-odor">
+              <option value="">Not recorded</option>
+              <option value="none">None</option>
+              <option value="slight">Slight</option>
+              <option value="moderate">Moderate</option>
+              <option value="strong">Strong</option>
+            </select>
             <div class="section-top product-heading"><label>Detergents &amp; additives</label><span class="small-label">Grams</span></div>
             <div id="products"></div>
             <button id="add-product" class="secondary wide" type="button">+ Add product</button>
+            <div id="editor-ratios" class="ratio-summary" hidden>
+              <h4>Product grams per 1,000 g of laundry</h4>
+              <div id="editor-ratio-rows"></div>
+            </div>
+            <label for="postwash-odor">Post-wash odor (before drying)</label>
+            <select id="postwash-odor">
+              <option value="">Not recorded</option>
+              <option value="none">None</option>
+              <option value="slight">Slight</option>
+              <option value="moderate">Moderate</option>
+              <option value="strong">Strong</option>
+            </select>
             <label for="session-notes">Notes (optional)</label>
             <textarea id="session-notes" rows="3" maxlength="4000" placeholder="Anything worth remembering"></textarea>
             <p id="metadata-message" role="status" aria-live="polite" hidden></p>
@@ -81,7 +111,8 @@
           <div id="cycles"></div>
         </section>
         <section id="metadata-summary" class="detail-section" aria-labelledby="products-title">
-          <div class="section-top"><h3 id="products-title">Products &amp; notes</h3><button id="edit-metadata" class="quiet" type="button">Edit details</button></div>
+          <div class="section-top"><h3 id="products-title">Load, products &amp; notes</h3><button id="edit-metadata" class="quiet" type="button">Edit details</button></div>
+          <dl id="load-summary" hidden></dl>
           <div id="product-summary"></div>
           <p id="notes-summary" class="notes" hidden></p>
           <ol id="timestamped-notes" aria-label="Timestamped notes"></ol>

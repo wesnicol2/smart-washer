@@ -381,3 +381,126 @@ def test_active_session_blocks_disconnect_but_allows_reauthorization(tmp_path):
         assert client.post("/api/auth/disconnect", headers=ACTION).status_code == 200
         assert not provider.path.exists()
         assert client.get("/api/status").json()["washer"] is None
+
+
+def test_load_metadata_ratio_edits_and_export(client):
+    assert (
+        client.put("/api/washer", headers=ACTION, json={"device_id": "demo-washer"}).status_code
+        == 200
+    )
+    opened = client.post("/api/recordings", headers=ACTION).json()
+    sid = opened["id"]
+    url = f"/api/recordings/{sid}"
+    fields = ("load_grams", "load_fullness", "prewash_odor", "postwash_odor")
+    assert all(opened[field] is None for field in fields)
+    assert opened["product_ratios"] == []
+    payload = {
+        "revision": opened["revision"],
+        "name": "Measured load",
+        "products": [
+            {"name": "Tide", "grams": "10.03"},
+            {"name": "Unknown quantity", "grams": None},
+            {"name": "Zero quantity", "grams": "0"},
+        ],
+        "notes": "Mixed load",
+        "load_grams": "3333.25",
+        "load_fullness": "threequarters",
+        "prewash_odor": "moderate",
+        "postwash_odor": None,
+    }
+    response = client.put(url, headers=ACTION, json=payload)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert all(saved[field] == payload[field] for field in fields)
+    assert saved["products"] == payload["products"]
+    assert saved["product_ratios"] == [
+        {"name": "Tide", "grams_per_1000g": "3.01"},
+        {"name": "Unknown quantity", "grams_per_1000g": None},
+        {"name": "Zero quantity", "grams_per_1000g": "0.00"},
+    ]
+    assert saved["revision"] == opened["revision"] + 1
+    assert saved["status"] == "recording"
+    assert saved["started_at"] == opened["started_at"]
+    assert saved["expires_at"] == opened["expires_at"]
+    assert client.put(url, headers=ACTION, json=payload).status_code == 409
+    assert client.get(url).json()["load_grams"] == "3333.25"
+    assert client.get("/api/recordings").json()["recordings"][0]["load_grams"] == "3333.25"
+
+    # Older clients omit the added fields. Updating names or products must
+    # never clear already recorded attributes.
+    old_payload = {key: value for key, value in payload.items() if key not in fields}
+    old_payload["revision"] = saved["revision"]
+    old_payload["name"] = "Updated name"
+    revised = client.put(url, headers=ACTION, json=old_payload).json()
+    assert all(revised[field] == saved[field] for field in fields)
+    assert revised["product_ratios"] == saved["product_ratios"]
+
+    # The outcome may be provided only after the final cycle has completed.
+    finished = client.post(url + "/finish", headers=ACTION).json()
+    postwash_payload = {
+        **old_payload,
+        "revision": finished["revision"],
+        "postwash_odor": "none",
+    }
+    outcome = client.put(url, headers=ACTION, json=postwash_payload).json()
+    assert outcome["status"] == "finished"
+    assert outcome["ended_at"] == finished["ended_at"]
+    assert outcome["postwash_odor"] == "none"
+    assert outcome["prewash_odor"] == "moderate"
+    assert outcome["sample_count"] == finished["sample_count"]
+    assert outcome["products"] == payload["products"]
+    exported = client.get(url + "/export").json()
+    for field in (*fields, "products", "product_ratios"):
+        assert exported[field] == outcome[field]
+
+    # An explicit null means clear the observation, not a zero load or "none"
+    # odor. Unknown weights must produce unknown ratios even for 0 g products.
+    clear = {
+        **old_payload,
+        "revision": outcome["revision"],
+        **dict.fromkeys(fields),
+    }
+    cleared = client.put(url, headers=ACTION, json=clear).json()
+    assert all(cleared[field] is None for field in fields)
+    assert cleared["product_ratios"] == [
+        {"name": row["name"], "grams_per_1000g": None} for row in payload["products"]
+    ]
+    assert cleared["products"] == payload["products"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("load_grams", True),
+        ("load_grams", False),
+        ("load_grams", 0),
+        ("load_grams", "-0.1"),
+        ("load_grams", "NaN"),
+        ("load_grams", "Infinity"),
+        ("load_grams", "0.1234567"),
+        ("load_grams", "1234567890123"),
+        ("load_grams", "a lot"),
+        ("load_fullness", "unknown"),
+        ("load_fullness", 1),
+        ("prewash_odor", "bad"),
+        ("postwash_odor", "not recorded"),
+        ("postwash_odor", False),
+    ],
+)
+def test_invalid_load_metadata_rejected_without_changing_revision(client, field, value):
+    response = client.put("/api/washer", headers=ACTION, json={"device_id": "demo-washer"})
+    assert response.status_code == 200
+    opened = client.post("/api/recordings", headers=ACTION).json()
+    url = f"/api/recordings/{opened['id']}"
+    payload = {
+        "name": "Measured load",
+        "products": [],
+        "notes": "",
+        "revision": opened["revision"],
+        field: value,
+    }
+    result = client.put(url, headers=ACTION, json=payload)
+    assert result.status_code == 422, result.text
+    after = client.get(url).json()
+    assert after["revision"] == opened["revision"]
+    assert after[field] is None

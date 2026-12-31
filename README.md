@@ -23,9 +23,13 @@ and production mounts separate.
 ### History
 
 History is the default screen. Select **Record laundry session** to start an
-independent server-side recording immediately, then add a session name, products
-and quantities in grams, optional notes and timestamped observations. You can
-close the browser or use a different household phone without stopping capture.
+independent server-side recording immediately, then add a session name, dry
+laundry weight in grams, drum fullness, pre-wash odor, products and quantities
+in grams, optional notes and timestamped observations. After the last wash or
+rinse, record the post-wash odor before drying. All these inputs are optional
+(except the session name); an unanswered odor is not the same as "None."
+You can close the browser or use a different household phone without stopping
+capture.
 
 - During a manual session, the server polls the selected washer every 20
   seconds by default, preserving successful device snapshots even while idle,
@@ -37,8 +41,14 @@ close the browser or use a different household phone without stopping capture.
   elapsed time or proof of successful completion.
 - Inspect active and finished sessions using the same detail screen. View
   individual cycles, raw telemetry and field changes; export a point-in-time
-  JSON while recording continues. Edit names, products and notes; finishing a
-  session stops recording, not the physical washer.
+  JSON while recording continues. Edit names, products, load weight, fullness,
+  odor assessments and notes on active or finished manual sessions. Set the dry
+  weight once for the whole load, even when multiple cycles are recorded.
+  Product quantities per 1,000 g of laundry are calculated when both measured
+  amounts are known; unknown quantities remain unknown. These descriptive
+  ratios are not dosing recommendations. The new fields and ratios are included
+  in JSON exports; earlier records have no assessment unless explicitly entered.
+  Finishing a session stops recording, not the physical washer.
 - **Finish session** stops capture. An unexpired session resumes after a
   container restart or image update using its original start time and 24-hour
   deadline. A session crossing the deadline during downtime is finalized as
