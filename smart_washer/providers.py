@@ -10,6 +10,7 @@ import secrets
 import threading
 import time
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import ClassVar, Protocol
 from urllib.parse import quote, urlencode
@@ -24,6 +25,27 @@ SOURCE_VERSION = 1
 
 class ProviderError(Exception):
     """A safe, deliberately sanitized integration failure."""
+
+    def __init__(
+        self, message: str, *, status_code: int | None = None, retry_after: int | None = None
+    ):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
+
+
+def retry_after_seconds(value: str | None) -> int | None:
+    if not value:
+        return None
+    try:
+        if value.isascii() and value.isdigit() and len(value) <= 10:
+            return int(value)
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is not None:
+            return max(0, int((when - datetime.now(UTC)).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return None
 
 
 def now() -> str:
@@ -65,6 +87,10 @@ def redact(value, *, export=False):
                 "ssid",
                 "wifissid",
                 "accountid",
+                "updid",
+                "adapterid",
+                "gatewayid",
+                "serviceid",
             }
             result[key] = (
                 "[redacted]"
@@ -125,12 +151,16 @@ class MockProvider:
             "services": [
                 {
                     "serviceType": "cloud.smarthq.service.laundry.state.v1",
-                    "serviceDeviceType": "washer",
-                    "domainType": "laundry",
+                    "serviceDeviceType": "cloud.smarthq.device.washer",
+                    "domainType": "cloud.smarthq.domain.laundry",
                     "serviceId": "demo-state",
                     "lastSyncTime": now(),
                     "lastStateTime": now(),
-                    "state": {"runState": "idle", "remainingMinutes": 0, "doorLocked": False},
+                    "state": {
+                        "cycle": "cloud.smarthq.type.laundry.cycle.normal",
+                        "runStatus": "cloud.smarthq.type.runstatus.idle",
+                        "timeRemaining": 0,
+                    },
                     "config": {"sampleModes": ["normal", "delicates"]},
                     "supportedCommands": [],
                 },
@@ -200,7 +230,11 @@ class SmartHQProvider:
         try:
             with self.http.stream(method, url, **kwargs) as response:
                 if not response.is_success:
-                    raise ProviderError(f"SmartHQ returned HTTP {response.status_code}.")
+                    raise ProviderError(
+                        f"SmartHQ returned HTTP {response.status_code}.",
+                        status_code=response.status_code,
+                        retry_after=retry_after_seconds(response.headers.get("Retry-After")),
+                    )
                 raw = bytearray()
                 for chunk in response.iter_bytes():
                     raw.extend(chunk)
@@ -267,13 +301,13 @@ class SmartHQProvider:
         with self.lock:
             self.path.unlink(missing_ok=True)
 
-    def _token(self):
+    def _token(self, *, force: bool = False):
         if not self.configured:
             raise ProviderError("SmartHQ client is not configured.")
         with self.lock:
             try:
                 token = json.loads(self.path.read_text())
-                if token["expires_at"] > time.time() + 60:
+                if not force and token["expires_at"] > time.time() + 60:
                     return token["access_token"]
                 refresh = token["refresh_token"]
             except (OSError, KeyError, ValueError, TypeError):
@@ -291,9 +325,30 @@ class SmartHQProvider:
     def _get(self, path, **kwargs):
         with self.lock:
             token = self._token()
-            return self._read_json(
-                "GET", API_ORIGIN + path, headers={"Authorization": f"Bearer {token}"}, **kwargs
-            )
+            try:
+                return self._read_json(
+                    "GET", API_ORIGIN + path, headers={"Authorization": f"Bearer {token}"}, **kwargs
+                )
+            except ProviderError as error:
+                if error.status_code != 401:
+                    raise
+                # Only retry an idempotent read once after an explicit invalid-token
+                # response. Ambiguous refresh failures still require reauthorization.
+                token = self._token(force=True)
+                try:
+                    return self._read_json(
+                        "GET",
+                        API_ORIGIN + path,
+                        headers={"Authorization": f"Bearer {token}"},
+                        **kwargs,
+                    )
+                except ProviderError as retry_error:
+                    if retry_error.status_code == 401:
+                        self.path.unlink(missing_ok=True)
+                        raise ProviderError(
+                            "SmartHQ authorization rejected. Reauthorize the account."
+                        ) from None
+                    raise
 
     def devices(self):
         # List pagination is bounded; fail explicitly rather than implying completeness.
@@ -336,7 +391,10 @@ class SmartHQProvider:
 
 
 def snapshot(provider: Provider, device_id: str) -> dict:
-    raw = redact(provider.device(device_id))
+    response = provider.device(device_id)
+    if not isinstance(response, dict) or response.get("deviceId") != device_id:
+        raise ProviderError("Unexpected device response or identity.")
+    raw = redact(response)
     return {
         "schemaVersion": SOURCE_VERSION,
         "source": provider.source,

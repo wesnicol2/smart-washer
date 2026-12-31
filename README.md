@@ -1,8 +1,8 @@
 # smart-washer
 
 A private, Wi-Fi-first control and telemetry application for GE SmartHQ washers.
-Initial target: GFW510SCN2WW. Phase 1a is read-only capability exploration and
-explicit discovery recording. Real access requires SmartHQ authorization.
+Initial target: GFW510SCN2WW. The app is read-only and records manually initiated
+laundry sessions, including multi-cycle routines. Real access requires SmartHQ authorization.
 
 ## Run it
 
@@ -20,28 +20,48 @@ tracks `:latest` and is not updated until a reviewed merge to main. See
 Persistent state belongs in the mounted `/srv/data` directory; keep Test
 and production mounts separate.
 
-### First launch: mock
+### History
 
-- **Home** is a full-screen cycle dashboard with a persistent bottom navigation
-  dock and example tiles for Wes' lights,
-  Wes' darks and Towels. Tap a card's name/settings or **Cycles** to edit
-  its draft, and **Create cycle** to add another. Drafts are browser-local
-  preferences, not verified appliance presets; Start is disabled until real
-  capabilities and commands are understood.
-- In **Diagnostics**, discover devices, select the example washer, then inspect and filter every
-  field in its synthetic snapshot: metadata, service state, config, command
-  advertisements, unknown values and timestamps. No fixture represents a
-  confirmed capability of your real washer.
-- Refresh or export a new redacted snapshot at any time; idle reads are not archived.
-- In **History**, start an explicit discovery session, manipulate the
-  physical washer only in live mode, inspect observation history and stop.
-  While active the backend polls independently of the browser, retaining
-  initial, periodic and final snapshots (or errors), and permits JSON export
-  and deletion. Recording is limited to one hour, 250 observations, 10 MiB
-  per session, 100 MiB retained payloads, and 200 sessions. The first limit
-  reached stops the recording. A restart marks unfinished sessions interrupted.
-- The first build is polling only: it may miss short transitions and does not
-  receive push events. No washer commands, settings changes or starts are sent.
+History is the default screen. Select **Record laundry session** to start an
+independent server-side recording immediately, then add a session name, dry
+laundry weight in grams, drum fullness, pre-wash odor, products and quantities
+in grams, optional notes and timestamped observations. After the last wash or
+rinse, record the post-wash odor before drying. All these inputs are optional
+(except the session name); an unanswered odor is not the same as "None."
+You can close the browser or use a different household phone without stopping
+capture.
+
+- During a manual session, the server polls the selected washer every 20
+  seconds by default, preserving successful device snapshots even while idle,
+  offline, delayed or reporting unrecognized states. Request failures and
+  recording gaps are documented. No background polling occurs between sessions.
+- Observed machine cycles appear within the session; the raw data is preserved
+  even when cycle recognition is uncertain. No separate automatic recordings
+  are created. Machine timestamps and reported remaining time are not exact
+  elapsed time or proof of successful completion.
+- Inspect active and finished sessions using the same detail screen. View
+  individual cycles, raw telemetry and field changes; export a point-in-time
+  JSON while recording continues. Edit names, products, load weight, fullness,
+  odor assessments and notes on active or finished manual sessions. Set the dry
+  weight once for the whole load, even when multiple cycles are recorded.
+  Product quantities per 1,000 g of laundry are calculated when both measured
+  amounts are known; unknown quantities remain unknown. These descriptive
+  ratios are not dosing recommendations. The new fields and ratios are included
+  in JSON exports; earlier records have no assessment unless explicitly entered.
+  Finishing a session stops recording, not the physical washer.
+- **Finish session** stops capture. An unexpired session resumes after a
+  container restart or image update using its original start time and 24-hour
+  deadline. A session crossing the deadline during downtime is finalized as
+  timed out on recovery. Previously captured data remains available; missing
+  observations during outages cannot be recovered.
+- Historical discovery and automatic records from older builds are preserved;
+  unfinished records from those obsolete modes are marked interrupted. Capture
+  pauses on storage trouble, with a protective 100 MiB free-space reserve. No
+  historical observations are automatically deleted.
+- Settings is the only other tab, containing household connection and recovery
+  controls. Finish any active recording before changing washers or disconnecting.
+  Reauthorization can recover the same selected washer without stopping a
+  session. No appliance commands are sent. Mock data is explicitly simulated.
 
 ### Connect the actual washer
 
@@ -55,8 +75,14 @@ and production mounts separate.
 3. Set the following environment variables in the Test container and recreate it.
    Enter credentials locally, never in an issue or source control.
 4. Open the same HTTPS origin, log into Smart Washer as `washer` with your
-   application password, open **Diagnostics**, click **Authorize SmartHQ**, and sign in on GE's
-   own page. Discover and explicitly choose your actual washer.
+   application password, and open **Settings**.
+   Click **Authorize SmartHQ** and sign in on GE's own page. Choose your actual
+   household washer from discovery. Every browser
+   uses that server-persisted selection and authorization; your household
+   does not need to sign in to SmartHQ individually. Live app access still
+   requires the shared application login. Changing the washer or disconnecting
+   in Settings affects everyone. Test and Production each have separate
+   configuration and authorization.
 5. If authorization fails, verify the callback and developer API access.
    Disconnect removes local authorization, not GE's cloud token grant.
    Reauthorization may reuse the browser's SmartHQ login.
@@ -72,8 +98,8 @@ and production mounts separate.
 | `SMART_WASHER_DATA` | `data` relative to working directory (container `/srv/data`) |
 | `PROD_PORT`, `TEST_PORT`, `TZ` | Existing Compose deployment settings |
 
-Authorization and discovery against a real SmartHQ account are not yet
-verified. OAuth tokens are kept locally in a restricted file, not encrypted
+Authorization and discovery were confirmed by the owner on the real washer.
+Manual recording still requires a real Test session before promotion. OAuth tokens are kept locally in a restricted file, not encrypted
 at rest; protect the data mount and backups. Exports redact recognized
 credential and identifier keys; inspect before sharing because unknown fields
 could still contain identifying information.
@@ -95,18 +121,28 @@ bash scripts/verify
 
 The gate checks Ruff lint/format, Python compilation, and unit tests.
 `node --check smart_washer/web/app.js` additionally verifies JS syntax.
-Exercise a real Test session before promotion to production.
+Exercise a real Test session before promotion to production. Confirm storage
+mounts, start a short recording, close the browser, check increasing saved
+snapshot counts, inspect/export while active, then finish. Exercise restart
+recovery before starting the laundry you want to capture.
 
 ## API and project structure
 
 - `GET /health` — liveness, no upstream calls.
-- `GET /api/status`, `/api/devices`, `/api/devices/{id}`, `/api/devices/{id}/export` — connection, discovery and snapshot reads.
+- `GET /api/status` — local connection and recording health; no cloud read.
+- `GET /api/devices`, `/api/devices/{id}`, `/api/devices/{id}/export` — explicit discovery and snapshot reads. The History UI does not call these endpoints to refresh telemetry.
+- `PUT /api/washer` — explicitly select the shared household washer returned by discovery; status reports the saved choice. Changing washers or disconnecting during a manual recording is blocked.
 - `/api/auth/*` and `/auth/callback` — OAuth authorization/disconnect.
-- `/api/recordings` — list/start, details, stop, export and delete at session routes.
+- `GET /api/recordings`, `POST /api/recordings` — list or begin a manual session; repeated starts return the existing active session.
+- `GET /api/recordings/{id}`, `PUT /api/recordings/{id}` — details or revision-checked metadata update (products are decimal quantities in grams or null).
+- `POST /api/recordings/{id}/notes`, `POST /api/recordings/{id}/finish` — timestamped note and end capture.
+- `GET /api/recordings/{id}/samples?after=0&limit=100` — cursor-paged observations, optionally filtered by machine cycle.
+- `GET /api/recordings/{id}/export`, `DELETE /api/recordings/{id}` — consistent redacted export (also while active) or delete finished recording.
 - `smart_washer/api.py` — FastAPI entrypoint and application security.
 - `smart_washer/providers.py` — mock and official read-only SmartHQ adapters.
-- `smart_washer/recordings.py` — bounded SQLite discovery sessions.
-- `smart_washer/web/` — bundled responsive dashboard, browser-local draft cycles, history, and capability explorer.
+- `smart_washer/household.py` — persistent, provider-scoped household washer selection.
+- `smart_washer/recordings.py` — persistent manual SQLite session capture, derived machine-cycle segmentation, history and export.
+- `smart_washer/web/` — bundled responsive history and connection-only settings.
 - `tests/`, `scripts/` — tests and repo-owned verification commands.
 - `data/` — persistent private state, git-ignored.
 

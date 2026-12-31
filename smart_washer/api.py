@@ -10,14 +10,17 @@ import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from smart_washer.household import HouseholdWasher, washer_candidate
 from smart_washer.providers import (
     MockProvider,
     Provider,
@@ -27,13 +30,54 @@ from smart_washer.providers import (
     redact,
     snapshot,
 )
-from smart_washer.recordings import Recorder, RecordingError
+from smart_washer.recordings import Recorder, RecordingError, RecordingNotFound
 
 STATIC = Path(__file__).with_name("web")
 
 
 class DeviceSelection(BaseModel):
     device_id: str = Field(min_length=1, max_length=256)
+
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class ProductInput(BaseModel):
+    name: Name
+    grams: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=6, allow_inf_nan=False
+    )
+
+    @field_validator("grams", mode="before")
+    @classmethod
+    def reject_boolean(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Enter a quantity in grams, not a boolean.")
+        return value
+
+
+class SessionUpdate(BaseModel):
+    name: Name
+    products: list[ProductInput] = Field(max_length=100)
+    notes: str = Field(max_length=4000)
+    revision: int = Field(ge=0)
+    load_grams: Decimal | None = Field(
+        default=None, gt=0, max_digits=12, decimal_places=6, allow_inf_nan=False
+    )
+    load_fullness: Literal["quarter", "half", "threequarters", "full"] | None = None
+    prewash_odor: Literal["none", "slight", "moderate", "strong"] | None = None
+    postwash_odor: Literal["none", "slight", "moderate", "strong"] | None = None
+
+    @field_validator("load_grams", mode="before")
+    @classmethod
+    def reject_boolean(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Enter dry laundry weight in grams, not a boolean.")
+        return value
+
+
+class TimestampedNote(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
 def create_app(
@@ -77,14 +121,19 @@ def create_app(
                 os.getenv("SMART_WASHER_CLIENT_SECRET", ""),
                 redirect,
             )
-    recorder = Recorder(data, provider, interval)
+    household = HouseholdWasher(data, provider)
+    recorder = Recorder(data, provider, household, interval)
     states: dict[str, float] = {}
     state_lock = threading.Lock()
+    connection_lock = threading.RLock()
 
     @asynccontextmanager
     async def lifespan(_app):
-        yield
-        recorder.close()
+        recorder.start()
+        try:
+            yield
+        finally:
+            recorder.close()
 
     app = FastAPI(
         title="Smart Washer",
@@ -140,6 +189,10 @@ def create_app(
     def provider_error(_request, exc):
         return JSONResponse({"error": str(exc)}, status_code=502)
 
+    @app.exception_handler(RecordingNotFound)
+    def recording_not_found(_request, exc):
+        return JSONResponse({"error": str(exc)}, status_code=404)
+
     @app.exception_handler(RecordingError)
     def recording_error(_request, exc):
         return JSONResponse({"error": str(exc)}, status_code=409)
@@ -170,14 +223,14 @@ def create_app(
             "captureMethod": "polling",
             "pollSeconds": interval,
             "targetModel": "GFW510SCN2WW",
+            "washer": household.get(),
+            "monitor": recorder.status(),
         }
 
     @app.post("/api/auth/begin")
     def auth_begin():
         if not isinstance(provider, SmartHQProvider):
             raise HTTPException(409, "Live mode only.")
-        if recorder.active:
-            raise HTTPException(409, "Stop discovery before reauthorizing.")
         state = secrets.token_urlsafe(32)
         url = provider.auth_url(state)
         with state_lock:
@@ -209,12 +262,16 @@ def create_app(
         ok = False
         if isinstance(provider, SmartHQProvider) and expiry > time.monotonic():
             code = request.query_params.get("code")
-            if code and not recorder.active and not request.query_params.get("error"):
-                try:
-                    provider.authorize(code)
-                    ok = True
-                except ProviderError:
-                    pass
+            if code and not request.query_params.get("error"):
+                with connection_lock:
+                    try:
+                        # The upstream exchange may be slow. It does not hold the
+                        # recorder's mutation lock or block finishing a session.
+                        provider.authorize(code)
+                        recorder.authorization_changed()
+                        ok = True
+                    except ProviderError:
+                        pass
         response = RedirectResponse("/?auth=" + ("success" if ok else "failed"), status_code=303)
         response.delete_cookie(
             "washer_oauth_state", path="/auth/callback", secure=True, httponly=True, samesite="lax"
@@ -225,25 +282,71 @@ def create_app(
     def disconnect():
         if not isinstance(provider, SmartHQProvider):
             raise HTTPException(409, "Live mode only.")
-        if recorder.active:
-            raise HTTPException(409, "Stop discovery before disconnecting.")
-        with state_lock:
-            states.clear()
-        provider.disconnect()
+        with connection_lock, recorder.lock:
+            if recorder.active:
+                raise HTTPException(409, "Finish the active laundry session before disconnecting.")
+            with state_lock:
+                states.clear()
+            provider.disconnect()
+            household.clear()
         return {"connected": False}
 
     @app.get("/api/devices")
     def devices():
-        return {"source": provider.source, "devices": provider.devices()}
+        return {
+            "source": provider.source,
+            "devices": [device for device in provider.devices() if washer_candidate(device)],
+            "washer": household.get(),
+        }
+
+    @app.put("/api/washer")
+    def select_washer(selection: DeviceSelection):
+        # The shared selection is intentional and must belong to the active
+        # SmartHQ account. Never replace it automatically with another device.
+        with connection_lock:
+            with recorder.lock:
+                current = household.get()
+                if recorder.active:
+                    if current and current["deviceId"] == selection.device_id:
+                        return {"washer": current}
+                    raise HTTPException(
+                        409, "Finish the active laundry session before changing washers."
+                    )
+            candidates = provider.devices()
+            with recorder.lock:
+                current = household.get()
+                if recorder.active:
+                    if current and current["deviceId"] == selection.device_id:
+                        return {"washer": current}
+                    raise HTTPException(
+                        409, "Finish the active laundry session before changing washers."
+                    )
+                for candidate in candidates:
+                    if candidate.get("deviceId") == selection.device_id and washer_candidate(
+                        candidate
+                    ):
+                        return {"washer": household.select(candidate)}
+            raise HTTPException(404, "Washer not found in the connected account.")
+
+    def require_selected(device_id: str):
+        selected = household.get()
+        if not selected or selected["deviceId"] != device_id:
+            raise HTTPException(
+                409, "Household washer changed or is not configured. Refresh the app."
+            )
 
     @app.get("/api/devices/{device_id}")
     def device(device_id: str):
-        value = snapshot(provider, device_id)
+        with connection_lock:
+            require_selected(device_id)
+            value = snapshot(provider, device_id)
         return {**value, "capabilities": capability_summary(value["raw"])}
 
     @app.get("/api/devices/{device_id}/export")
     def device_export(device_id: str):
-        value = snapshot(provider, device_id)
+        with connection_lock:
+            require_selected(device_id)
+            value = snapshot(provider, device_id)
         return JSONResponse(
             redact(value, export=True),
             headers={"Content-Disposition": 'attachment; filename="washer-snapshot.json"'},
@@ -253,24 +356,55 @@ def create_app(
     def recordings():
         return {"recordings": recorder.list()}
 
-    @app.post("/api/recordings", status_code=201)
-    def start_recording(selection: DeviceSelection):
-        return {"id": recorder.start(selection.device_id), "status": "recording"}
+    @app.post("/api/recordings")
+    def begin_recording():
+        return recorder.begin()
 
     @app.get("/api/recordings/{session_id}")
     def recording(session_id: str):
         return recorder.details(session_id)
 
-    @app.get("/api/recordings/{session_id}/export")
-    def export_recording(session_id: str):
-        value = redact(recorder.details(session_id), export=True)
-        return JSONResponse(
-            value, headers={"Content-Disposition": 'attachment; filename="washer-discovery.json"'}
+    @app.put("/api/recordings/{session_id}")
+    def update_recording(session_id: str, update: SessionUpdate):
+        return recorder.update(
+            session_id,
+            update.name,
+            [row.model_dump(mode="json") for row in update.products],
+            update.notes,
+            update.revision,
+            **update.model_dump(
+                include={"load_grams", "load_fullness", "prewash_odor", "postwash_odor"},
+                exclude_unset=True,
+            ),
         )
 
-    @app.post("/api/recordings/{session_id}/stop")
-    def stop_recording(session_id: str):
-        return recorder.stop(session_id)
+    @app.post("/api/recordings/{session_id}/notes")
+    def add_recording_note(session_id: str, note: TimestampedNote):
+        return recorder.add_note(session_id, note.text)
+
+    @app.post("/api/recordings/{session_id}/finish")
+    def finish_recording(session_id: str):
+        return recorder.finish(session_id)
+
+    @app.get("/api/recordings/{session_id}/samples")
+    def recording_samples(
+        session_id: str,
+        after: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=200),
+        cycle_id: str | None = None,
+    ):
+        return recorder.samples(session_id, after=after, limit=limit, cycle_id=cycle_id)
+
+    @app.get("/api/recordings/{session_id}/export")
+    def export_recording(session_id: str):
+        # Validate before sending response headers. The iterator pins a consistent
+        # export cutoff and never calls the provider or stops recording.
+        recorder.details(session_id)
+        return StreamingResponse(
+            recorder.iter_export(session_id),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="washer-session.json"'},
+        )
 
     @app.delete("/api/recordings/{session_id}")
     def delete_recording(session_id: str):
